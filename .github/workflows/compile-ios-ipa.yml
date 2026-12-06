@@ -110,7 +110,7 @@ jobs:
               info = plistlib.loads(archive.read(prefix + "Info.plist"))
               assert info["CFBundleDisplayName"] == "Sonic Unleashed"
               assert info["CFBundleExecutable"] == "Sonic Unleashed"
-              assert info["CFBundleShortVersionString"] == "1.0.18"
+              assert info["CFBundleShortVersionString"] == "1.0.19"
               assert info["CFBundleIdentifier"] == "hedge-dev.UnleashedRecomp"
               assert info["UIFileSharingEnabled"] is False
               assert info["LSSupportsOpeningDocumentsInPlace"] is False
@@ -136,6 +136,11 @@ jobs:
                   b"Arcade native: isolated globe decoration from stage rendering",
                   b"Arcade native: cached menu input isolated; Back and Pass Time disabled",
                   b"ArcadeCountryNames.dds",
+                  b"GoToMykonosActionAct5",
+                  b"GoToAfricaBoss",
+                  b"GoToEUBoss",
+                  b"GoToBeachBoss",
+                  b"ArcadeMusic",
                   b"iOS startup: entering SDL event pump.",
                   b"SYNC-CS-BACKEND condition-variable-ios",
                   b"iOS startup: Day-Stage Arcade enabled; bundled GameData required.",

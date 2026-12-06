@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "expected_stage_count": 48,
+  "expected_stage_count": 52,
   "countries": [
     {
       "name": "Apotos",
@@ -10,6 +10,7 @@
         { "label": "Act 2", "archive": "ActD_MykonosAct2", "source": "game" },
         { "label": "Act 3", "archive": "ActD_SubMykonos_01", "source": "game" },
         { "label": "Act 4", "archive": "ActD_SubMykonos_02", "source": "Apotos & Shamar Adventure Pack" },
+        { "label": "Act 5", "archive": "ActD_MykonosAct5", "source": "game", "addon": "apotos-act-5" },
         { "label": "Act 1 (Hard)", "archive": "ActD_SubMykonos_04", "source": "Apotos & Shamar Adventure Pack", "geometry": "ActD_MykonosAct1" },
         { "label": "Act 2 (Hard)", "archive": "ActD_SubMykonos_05", "source": "Apotos & Shamar Adventure Pack", "geometry": "ActD_MykonosAct2" }
       ]
@@ -24,7 +25,8 @@
         { "label": "Act 4", "archive": "ActD_SubAfrica_02", "source": "Mazuri Adventure Pack" },
         { "label": "Act 5", "archive": "ActD_SubAfrica_04", "source": "Mazuri Adventure Pack", "append": ["BossEggBeetle"] },
         { "label": "Act 1 (Hard)", "archive": "ActD_SubAfrica_05", "source": "Mazuri Adventure Pack", "geometry": "ActD_Africa" },
-        { "label": "Act 3 (Hard)", "archive": "ActD_SubAfrica_06", "source": "Mazuri Adventure Pack", "geometry": "ActD_SubAfrica_03" }
+        { "label": "Act 3 (Hard)", "archive": "ActD_SubAfrica_06", "source": "Mazuri Adventure Pack", "geometry": "ActD_SubAfrica_03" },
+        { "label": "Egg Beetle", "archive": "BossEggBeetle", "source": "game", "boss": true }
       ]
     },
     {
@@ -37,7 +39,8 @@
         { "label": "Act 4", "archive": "ActD_SubEU_03", "source": "Spagonia Adventure Pack" },
         { "label": "Act 5", "archive": "ActD_SubEU_04", "source": "Spagonia Adventure Pack" },
         { "label": "Act 1 (Hard)", "archive": "ActD_SubEU_05", "source": "Spagonia Adventure Pack", "geometry": "ActD_EU" },
-        { "label": "Act 2 (Hard)", "archive": "ActD_SubEU_06", "source": "Spagonia Adventure Pack", "geometry": "ActD_SubEU_01" }
+        { "label": "Act 2 (Hard)", "archive": "ActD_SubEU_06", "source": "Spagonia Adventure Pack", "geometry": "ActD_SubEU_01" },
+        { "label": "Egg Devil Ray", "archive": "BossEggRayBird", "source": "game", "boss": true }
       ]
     },
     {
@@ -62,7 +65,8 @@
         { "label": "Act 3", "archive": "ActD_SubBeach_04", "source": "game" },
         { "label": "Act 4", "archive": "ActD_SubBeach_01", "source": "Empire City & Adabat Adventure Pack" },
         { "label": "Act 5", "archive": "ActD_SubBeach_03", "source": "Empire City & Adabat Adventure Pack" },
-        { "label": "Act 1 (Hard)", "archive": "ActD_SubBeach_05", "source": "Empire City & Adabat Adventure Pack", "geometry": "ActD_Beach" }
+        { "label": "Act 1 (Hard)", "archive": "ActD_SubBeach_05", "source": "Empire City & Adabat Adventure Pack", "geometry": "ActD_Beach" },
+        { "label": "Egg Lancer", "archive": "BossEggLancer", "source": "game", "boss": true }
       ]
     },
     {

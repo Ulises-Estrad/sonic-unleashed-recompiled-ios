@@ -33,7 +33,22 @@ class BossArchiveDependencyTests(unittest.TestCase):
         self.assertIn("BossCommon", archives)
         self.assertIn("ActD_SubAfrica_04", packs["Mazuri Adventure Pack"])
         self.assertNotIn("BossCommon", packs["Mazuri Adventure Pack"])
-        self.assertEqual(sum(len(c["stages"]) for c in catalog["countries"]), 48)
+        self.assertEqual(sum(len(c["stages"]) for c in catalog["countries"]), 52)
+
+    def test_day_bosses_are_last_in_the_native_and_data_catalogs(self):
+        catalog = load_catalog(DEFAULT_CATALOG)
+        expected = {"Mazuri": "Egg Beetle", "Spagonia": "Egg Devil Ray", "Adabat": "Egg Lancer"}
+        self.assertEqual(
+            {country["name"]: country["stages"][-1]["label"] for country in catalog["countries"]
+             if country["stages"][-1].get("boss")}, expected,
+        )
+        import re
+        patch = (Path(__file__).resolve().parents[1] / "patches/UnleashedRecomp-iOS-Day-Stage-Arcade.patch").read_text()
+        by_country = {}
+        for country, label in re.findall(r'^\+    \{([0-8]), \d+, "\w+", "([^"]+)"(?:, [^}]*)?\},$', patch, re.M):
+            by_country[country] = label
+        self.assertEqual({country: by_country[country] for country in ("3", "1", "6")},
+                         {"3": "Egg Beetle", "1": "Egg Devil Ray", "6": "Egg Lancer"})
 
     def test_any_boss_append_requires_common_but_ordinary_append_does_not(self):
         self.assertEqual(stage_append_archives(self.stage), {"BossEggBeetle", "BossCommon"})

@@ -1,4 +1,4 @@
-"""Build the private 48-stage day-only arcade data overlay.
+"""Build the day-only arcade data overlay from installed stage data.
 
 The tool reads the owner's already-extracted Unleashed Recompiled data. It
 does not alter that data. Modified XML is emitted through the mod loader's
@@ -28,13 +28,14 @@ FORBIDDEN_ARCHIVES = {
     "ActD_SubPetra_01",  # scrapped/unused metadata entry
     "ActD_SubPetra_05",  # placeholder without a playable payload
 }
+DAY_BOSSES = {"Mazuri": "BossEggBeetle", "Spagonia": "BossEggRayBird", "Adabat": "BossEggLancer"}
 REMOVED_LAYER_NAMES = {"medal", "media", "media_evil"}
 EXPECTED_COUNTRY_COUNTS = {
-    "Apotos": 6,
-    "Mazuri": 7,
-    "Spagonia": 7,
+    "Apotos": 7,
+    "Mazuri": 8,
+    "Spagonia": 8,
     "Chun-Nan": 7,
-    "Adabat": 6,
+    "Adabat": 7,
     "Holoska": 6,
     "Shamar": 4,
     "Empire City": 4,
@@ -61,6 +62,9 @@ def load_catalog(path: Path) -> dict:
                 f"{name} must contain {EXPECTED_COUNTRY_COUNTS[name]} stages; found {len(stages)}"
             )
 
+        if name in DAY_BOSSES and stages[-1]["archive"] != DAY_BOSSES[name]:
+            raise ValueError(f"The day boss must be the last entry in {name}")
+
         for stage in stages:
             stage_count += 1
             archive = stage.get("archive", "")
@@ -69,7 +73,8 @@ def load_catalog(path: Path) -> dict:
                 raise ValueError(f"Incomplete stage entry in {name}: {stage!r}")
             if archive in FORBIDDEN_ARCHIVES:
                 raise ValueError(f"Catalog contains forbidden placeholder stage: {archive}")
-            if archive.startswith(("ActN_", "Boss", "Town_", "ExStage", "ActD_Mission")):
+            if (archive.startswith(("ActN_", "Town_", "ExStage", "ActD_Mission"))
+                    or archive.startswith("Boss") and (archive != DAY_BOSSES.get(name) or not stage.get("boss"))):
                 raise ValueError(f"Catalog contains a non-day-action stage: {archive}")
             if "dlc" in label.casefold():
                 raise ValueError(f"DLC marker leaked into user-facing label: {label}")
@@ -78,8 +83,8 @@ def load_catalog(path: Path) -> dict:
             archives.add(archive)
 
     expected = catalog.get("expected_stage_count")
-    if expected != 48 or stage_count != expected:
-        raise ValueError(f"Arcade catalog must contain exactly 48 stages; found {stage_count}")
+    if expected != sum(EXPECTED_COUNTRY_COUNTS.values()) or stage_count != expected:
+        raise ValueError(f"Arcade catalog must contain the configured number of stages; found {stage_count}")
     return catalog
 
 
@@ -94,10 +99,9 @@ def stage_append_archives(stage: dict) -> set[str]:
     """Include shared parents required by the retail archive dependency tree."""
 
     archives = set(stage.get("append", []))
-    if any(archive.startswith("Boss") for archive in archives):
+    if stage.get("boss") or any(archive.startswith("Boss") for archive in archives):
         # ArchiveTree.xml places every %Boss% archive underneath BossCommon.
-        # Mazuri Act 5 appends BossEggBeetle for its terrain, so it needs this
-        # parent even though the arcade selector never exposes the boss fight.
+        # Mazuri Act 5 also appends BossEggBeetle for its terrain.
         archives.add("BossCommon")
     return archives
 
@@ -316,7 +320,7 @@ def build(
 
         manifest: dict[str, object] = {
             "schema": 1,
-            "stage_count": 48,
+            "stage_count": catalog["expected_stage_count"],
             "countries": EXPECTED_COUNTRY_COUNTS,
             "removed_collectible_layers": {},
             "eggmanland_variant": "Standard",
@@ -382,7 +386,7 @@ def build(
         (mod_root / "mod.ini").write_text(
             """[Desc]
 Title="Day Stage Arcade"
-Description="48 verified day stages with direct rank-to-selector flow"
+Description="Daytime stages with direct rank-to-selector flow"
 Version=1.0
 Author="Ulises-Estrad"
 
@@ -422,7 +426,7 @@ Code1="SaveScoreAtCheckpoints"
 
         shutil.copytree(staging, output)
 
-    print(f"Built 48-stage arcade overlay: {output}")
+    print(f"Built {catalog['expected_stage_count']}-stage arcade overlay: {output}")
 
 
 def main() -> None:

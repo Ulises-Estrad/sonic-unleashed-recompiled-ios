@@ -126,6 +126,41 @@ python .\tools\inject_userdata_into_ipa.py `
   --output ".\Sonic-Unleashed.ipa"
 ```
 
+## 1.0.19 playtest data
+
+The playtest branch adds Windmill Isle Act 5 and three daytime bosses to the
+1.0.18 baseline. Each boss is the last entry for its country. The approved
+CrossWorlds tracks are packed as alternate native cue banks, with a fresh
+original-or-remix choice when launching a stage from the selector.
+
+Build the code-only IPA with the existing `compile-ios-ipa.yml` action from
+the playtest branch. Prepare the data using the accepted 1.0.18 IPA, the
+`game` folder from the owner's original dump, the extracted alternate Act 5
+v1.1 archive and the three loop-tagged FLAC masters. The data helper requires
+FFmpeg, ffprobe, and the shared library built from
+[libmsxca](https://github.com/ThePlayer14/libmsxca).
+
+```sh
+python tools/extend_arcade_data.py \
+  --baseline Sonic-Unleashed-1.0.18.ipa \
+  --boss-data /path/to/original-dump \
+  --apotos /path/to/extracted-act5-alternate \
+  --masters /path/to/approved-loops \
+  --decoder /path/to/libmsxca.so \
+  --output /path/to/playtest-data
+
+python tools/inject_userdata_into_ipa.py \
+  --compiled-ipa /path/to/Sonic-Unleashed-Code-Only.ipa \
+  --data-root /path/to/playtest-data \
+  --output /path/to/Sonic-Unleashed-1.0.19-Playtest.ipa
+```
+
+Use the same signing settings as the accepted install to keep its save data.
+Check that subtitles are off, the compact Options tabs reach each row with
+the controller, and PS3 prompts appear. Launch and clear Act 5 and each boss.
+Check the lives and EXP HUD, then replay a supported stage several times and
+verify the chosen music stays consistent through a restart.
+
 ## Release visibility
 
 This repository and its releases are public. The owner explicitly requested

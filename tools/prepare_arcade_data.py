@@ -29,7 +29,6 @@ PREPARED_MANIFEST = "PreparedArcadeData-manifest.json"
 SIDELOADLY_MOVIES = {
     "HedgehogEngine_logo.sfd",
     "sega_logo_us.sfd",
-    "evmo_title_loop.sfd",
 }
 SIDELOADLY_SOUND_FILES = {
     # Title, selector/options, clear jingle, and results.
@@ -54,6 +53,9 @@ SIDELOADLY_SOUND_FILES = {
     "bgm_stg_ptr.csb",
     "bgm_stg_nyc.csb",
     "bgm_stg_egb.csb",
+    "bgm_boss_day.csb",
+    "bgm_jingle_bossclear.csb",
+    "bgm_jingle_bossclear.cpk",
 }
 EGGMANLAND_SUPPORT_ARCHIVES = {
     # ArchiveTree.xml explicitly appends both to Act_EggmanLand. These contain
@@ -156,10 +158,7 @@ def keep_sideloadly_root_file(path: Path, archives: set[str]) -> bool:
     if archive in ARCADE_FLOW_SUPPORT_ARCHIVES:
         return True
 
-    # Town, story, Tails, and unused boss archives cannot be reached from the
-    # arcade flow. BossEggBeetle is retained because one selected Mazuri act
-    # explicitly appends it in the retail stage metadata. catalog_archive_sets
-    # also includes BossCommon, the shared parent of that boss archive family.
+    # The selector only needs the catalogued bosses and BossCommon.
     unreachable_prefixes = (
         "Town_",
         "CmnTown_",
@@ -321,7 +320,7 @@ def prepare(
 
         manifest = {
             "schema": 1,
-            "stage_count": 48,
+            "stage_count": catalog["expected_stage_count"],
             "source_data": str(data_root),
             "source_save": str(save_root),
             "profile": profile,
@@ -353,7 +352,7 @@ def prepare(
 
     print(
         f"Prepared {counters['files']} files ({counters['bytes']} bytes) "
-        f"for 48-stage arcade IPA: {output}"
+        f"for {catalog['expected_stage_count']}-stage arcade IPA: {output}"
     )
 
 

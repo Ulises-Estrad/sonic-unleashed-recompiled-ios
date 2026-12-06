@@ -1039,13 +1039,17 @@ index 7623552..5b9a424 100644
              break;
          }
 diff --git a/UnleashedRecomp/kernel/io/file_system.cpp b/UnleashedRecomp/kernel/io/file_system.cpp
-index a765d12..b1713ce 100644
+index a765d12..4dfac62 100644
 --- a/UnleashedRecomp/kernel/io/file_system.cpp
 +++ b/UnleashedRecomp/kernel/io/file_system.cpp
-@@ -8,6 +8,51 @@
+@@ -8,6 +8,55 @@
  #include <user/config.h>
  #include <stdafx.h>
  
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++#include <patches/arcade_music.h>
++#endif
++
 +#if defined(UNLEASHED_RECOMP_IOS)
 +#include <cerrno>
 +#include <unordered_set>
@@ -1094,7 +1098,7 @@ index a765d12..b1713ce 100644
  struct FileHandle : KernelObject
  {
      std::fstream stream;
-@@ -71,8 +116,8 @@ struct FindHandle : KernelObject
+@@ -71,8 +120,8 @@ struct FindHandle : KernelObject
              lpFindFileData->dwFileAttributes = ByteSwap(FILE_ATTRIBUTE_NORMAL);
  
          strncpy(lpFindFileData->cFileName, (const char *)(iterator->first.c_str()), sizeof(lpFindFileData->cFileName));
@@ -1105,7 +1109,17 @@ index a765d12..b1713ce 100644
          lpFindFileData->ftCreationTime = {};
          lpFindFileData->ftLastAccessTime = {};
          lpFindFileData->ftLastWriteTime = {};
-@@ -107,14 +152,26 @@ FileHandle* XCreateFileA
+@@ -94,6 +143,9 @@ FileHandle* XCreateFileA
+     assert(((dwCreationDisposition & ~(CREATE_NEW | CREATE_ALWAYS)) == 0) && "Unknown creation disposition bits.");
+ 
+     std::filesystem::path filePath = FileSystem::ResolvePath(lpFileName, true);
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    filePath = ArcadeMusic::AlternateBank(filePath, [] { return GetGamePath(); });
++#endif
+     std::fstream fileStream;
+     std::ios::openmode fileOpenMode = std::ios::binary;
+     if (dwDesiredAccess & (GENERIC_READ | FILE_READ_DATA))
+@@ -107,14 +159,26 @@ FileHandle* XCreateFileA
      }
  
      fileStream.open(filePath, fileOpenMode);
@@ -2264,7 +2278,7 @@ index d9130f4..6afdac9 100644
  VERSION_MAJOR=1
  VERSION_MINOR=0
 -VERSION_REVISION=3
-+VERSION_REVISION=18
++VERSION_REVISION=19
 diff --git a/UnleashedRecomp/ui/game_window.cpp b/UnleashedRecomp/ui/game_window.cpp
 index 5f1259a..fc2d1f1 100644
 --- a/UnleashedRecomp/ui/game_window.cpp
@@ -3262,10 +3276,10 @@ index 0000000..aa87ea3
 +}
 diff --git a/UnleashedRecomp/patches/arcade_selector_patches.cpp b/UnleashedRecomp/patches/arcade_selector_patches.cpp
 new file mode 100644
-index 0000000..bf6aa17
+index 0000000..b26cd4a
 --- /dev/null
 +++ b/UnleashedRecomp/patches/arcade_selector_patches.cpp
-@@ -0,0 +1,494 @@
+@@ -0,0 +1,499 @@
 +#include <api/SWA.h>
 +#include <cpu/guest_stack_var.h>
 +#include <kernel/function.h>
@@ -3273,6 +3287,7 @@ index 0000000..bf6aa17
 +#include <ui/options_menu.h>
 +#include <ui/arcade_country_caption.h>
 +#include "arcade_selector.h"
++#include "arcade_music.h"
 +#include "arcade_native_catalog.h"
 +#include <vector>
 +#include <algorithm>
@@ -3416,6 +3431,7 @@ index 0000000..bf6aa17
 +PPC_FUNC(sub_82588E78)
 +{
 +#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    ArcadeMusic::BeginStage();
 +    ArcadeCountryCaption::SetVisible(false);
 +#endif
 +    __imp__sub_82588E78(ctx, base);
@@ -3482,10 +3498,13 @@ index 0000000..bf6aa17
 +                memcpy(base + target, base + found, temporary.size());
 +                memcpy(base + found, temporary.data(), temporary.size());
 +            }
++            // Bosses already have their own localized names in the retail list.
++            if (!stage.labelKey)
++                continue;
 +            const PPCContext saved = ctx;
 +            {
-+                // FCO lookup expects a group identifier, not literal display text.
-+                const std::string resourceKey = "Arcade_" + std::string(stage.sequence);
++                const std::string resourceKey = *stage.labelKey
++                    ? stage.labelKey : "Arcade_" + std::string(stage.sequence);
 +                guest_stack_var<Hedgehog::Base::CSharedString> label(resourceKey.c_str());
 +                ctx.r3.u32 = target;
 +                ctx.r4.u32 = g_memory.MapVirtual(label.get());
@@ -3771,24 +3790,25 @@ index 0000000..452f745
 +void ArcadeWorldMapUpdate(PPCContext& ctx, uint8_t* base);
 diff --git a/UnleashedRecomp/patches/arcade_native_catalog.h b/UnleashedRecomp/patches/arcade_native_catalog.h
 new file mode 100644
-index 0000000..f0937d9
+index 0000000..db76b9f
 --- /dev/null
 +++ b/UnleashedRecomp/patches/arcade_native_catalog.h
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,64 @@
 +#pragma once
 +#include <array>
 +#include <string_view>
 +
 +namespace ArcadeNative
 +{
-+struct Stage { unsigned country; unsigned order; std::string_view sequence; const char* label; };
-+inline constexpr std::array<Stage, 48> stages{{
++struct Stage { unsigned country; unsigned order; std::string_view sequence; const char* label; const char* labelKey = ""; };
++inline constexpr std::array<Stage, 52> stages{{
 +    {0, 0, "GoToMykonosTutorial", "Act 1"},
 +    {0, 1, "GoToMykonosAction", "Act 2"},
 +    {0, 2, "PlayMykonosActionSub01", "Act 3"},
 +    {0, 3, "PlayMykonosActionSub02", "Act 4"},
-+    {0, 4, "PlayMykonosActionSub04", "Act 1 (Hard)"},
-+    {0, 5, "PlayMykonosActionSub05", "Act 2 (Hard)"},
++    {0, 4, "GoToMykonosActionAct5", "Act 5", "Arcade_PlayAfricaActionSub04"},
++    {0, 5, "PlayMykonosActionSub04", "Act 1 (Hard)"},
++    {0, 6, "PlayMykonosActionSub05", "Act 2 (Hard)"},
 +    {3, 0, "GoToAfricaAction", "Act 1"},
 +    {3, 1, "PlayAfricaActionSub01", "Act 2"},
 +    {3, 2, "PlayAfricaActionSub03", "Act 3"},
@@ -3796,6 +3816,7 @@ index 0000000..f0937d9
 +    {3, 4, "PlayAfricaActionSub04", "Act 5"},
 +    {3, 5, "PlayAfricaActionSub05", "Act 1 (Hard)"},
 +    {3, 6, "PlayAfricaActionSub06", "Act 3 (Hard)"},
++    {3, 7, "GoToAfricaBoss", "Egg Beetle", nullptr},
 +    {1, 0, "GoToEUAction", "Act 1"},
 +    {1, 1, "PlayEUActionSub01", "Act 2"},
 +    {1, 2, "PlayEUActionSub02", "Act 3"},
@@ -3803,6 +3824,7 @@ index 0000000..f0937d9
 +    {1, 4, "PlayEUActionSub04", "Act 5"},
 +    {1, 5, "PlayEUActionSub05", "Act 1 (Hard)"},
 +    {1, 6, "PlayEUActionSub06", "Act 2 (Hard)"},
++    {1, 7, "GoToEUBoss", "Egg Devil Ray", nullptr},
 +    {2, 0, "GoToChinaAction", "Act 1"},
 +    {2, 1, "PlayChinaActionSub03", "Act 2"},
 +    {2, 2, "PlayChinaActionSub04", "Act 3"},
@@ -3816,6 +3838,7 @@ index 0000000..f0937d9
 +    {6, 3, "PlayBeachActionSub01", "Act 4"},
 +    {6, 4, "PlayBeachActionSub03", "Act 5"},
 +    {6, 5, "PlayBeachActionSub05", "Act 1 (Hard)"},
++    {6, 6, "GoToBeachBoss", "Egg Lancer", nullptr},
 +    {4, 0, "GoToSnowAction", "Act 1"},
 +    {4, 1, "PlaySnowActionSub01", "Act 2"},
 +    {4, 2, "PlaySnowActionSub02", "Act 3"},
@@ -4774,3 +4797,317 @@ index b187f59..d516a1e 100644
  if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
      target_compile_options(XenosRecomp PRIVATE -Wno-switch -Wno-unused-variable -Wno-null-arithmetic -fms-extensions)
  endif()
+diff --git a/UnleashedRecomp/ui/options_menu.cpp b/UnleashedRecomp/ui/options_menu.cpp
+index 33ac5c6..ef35654 100644
+--- a/UnleashedRecomp/ui/options_menu.cpp
++++ b/UnleashedRecomp/ui/options_menu.cpp
+@@ -442,13 +442,8 @@ static void ResetSelection()
+     g_canReset = false;
+ }
+ 
+-static bool DrawCategories()
++static void UpdateCategory()
+ {
+-    double motion = g_isStage ? 1.0 : ComputeMotion(g_appearTime, CONTAINER_CATEGORY_TIME, CONTAINER_CATEGORY_DURATION);
+-
+-    if (motion == 0.0)
+-        return false;
+-
+     auto inputState = SWA::CInputState::GetInstance();
+ 
+     bool moveLeft = !g_lockedOnOption && inputState->GetPadState().IsTapped(SWA::eKeyState_LeftBumper);
+@@ -472,6 +467,12 @@ static bool DrawCategories()
+         ResetSelection();
+         Game_PlaySound("sys_actstg_score");
+     }
++}
++
++static bool DrawCategories(double motion)
++{
++    if (motion == 0.0)
++        return false;
+ 
+     auto drawList = ImGui::GetBackgroundDrawList();
+     auto clipRectMin = drawList->GetClipRectMin();
+@@ -1204,58 +1205,56 @@ static void DrawConfigOption(int32_t rowIndex, float yOffset, ConfigDef<T>* conf
+     ResetGradient();
+ }
+ 
+-static void DrawConfigOptions()
+-{
+-    auto drawList = ImGui::GetBackgroundDrawList();
+-    auto clipRectMin = drawList->GetClipRectMin();
+-    auto clipRectMax = drawList->GetClipRectMax();
+-
+-    drawList->PushClipRect({ clipRectMin.x, clipRectMin.y }, { clipRectMax.x, clipRectMax.y - Scale(5.0f) });
+-
+-    g_selectedItem = nullptr;
+-
+-    float gridSize = Scale(GRID_SIZE);
+-    float optionHeightWithPadding = gridSize * 6.0f;
+-    float yOffset = -g_firstVisibleRowIndex * optionHeightWithPadding;
+-
+-    int32_t rowCount = 0;
++static constexpr float OPTION_ROW_GRIDS = 6.0f;
++static constexpr float OPTION_CLIP_PADDING = 5.0f;
+ 
++static void VisitConfigOptions(auto&& visit)
++{
++#if !defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
+     bool isStage = OptionsMenu::s_pauseMenuType == SWA::eMenuType_Stage || OptionsMenu::s_pauseMenuType == SWA::eMenuType_Hub;
++#endif
+     auto cmnReason = &Localise("Options_Desc_NotAvailable");
+ 
+     // TODO: Don't use raw numbers here!
+     switch (g_categoryIndex)
+     {
+         case 0: // SYSTEM
+-            DrawConfigOption(rowCount++, yOffset, &Config::Language, !OptionsMenu::s_isPause, cmnReason);
+-            DrawConfigOption(rowCount++, yOffset, &Config::VoiceLanguage, OptionsMenu::s_pauseMenuType == SWA::eMenuType_WorldMap, cmnReason);
+-            DrawConfigOption(rowCount++, yOffset, &Config::Subtitles, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::Hints, !isStage, cmnReason);
+-            DrawConfigOption(rowCount++, yOffset, &Config::ControlTutorial, !isStage, cmnReason);
+-            DrawConfigOption(rowCount++, yOffset, &Config::AchievementNotifications, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::TimeOfDayTransition, !Config::UseArrowsForTimeOfDayTransition);
++            visit(&Config::Language, !OptionsMenu::s_isPause, cmnReason);
++            visit(&Config::VoiceLanguage, OptionsMenu::s_pauseMenuType == SWA::eMenuType_WorldMap, cmnReason);
++#if !defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++            visit(&Config::Subtitles, true);
++            visit(&Config::Hints, !isStage, cmnReason);
++            visit(&Config::ControlTutorial, !isStage, cmnReason);
++            visit(&Config::AchievementNotifications, true);
++            visit(&Config::TimeOfDayTransition, !Config::UseArrowsForTimeOfDayTransition);
++#endif
+             break;
+ 
+         case 1: // INPUT
+-            DrawConfigOption(rowCount++, yOffset, &Config::HorizontalCamera, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::VerticalCamera, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::Vibration, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::AllowBackgroundInput, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::ControllerIcons, true);
++            visit(&Config::HorizontalCamera, true);
++            visit(&Config::VerticalCamera, true);
++#if !defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++            visit(&Config::Vibration, true);
++            visit(&Config::AllowBackgroundInput, true);
++            visit(&Config::ControllerIcons, true);
++#endif
+             break;
+ 
+         case 2: // AUDIO
+-            DrawConfigOption(rowCount++, yOffset, &Config::MasterVolume, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::MusicVolume, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::EffectsVolume, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::ChannelConfiguration, !OptionsMenu::s_isPause, cmnReason);
+-            DrawConfigOption(rowCount++, yOffset, &Config::MusicAttenuation, AudioPatches::CanAttenuate(), &Localise("Options_Desc_OSNotSupported"));
+-            DrawConfigOption(rowCount++, yOffset, &Config::BattleTheme, true);
++            visit(&Config::MasterVolume, true);
++            visit(&Config::MusicVolume, true);
++            visit(&Config::EffectsVolume, true);
++            visit(&Config::ChannelConfiguration, !OptionsMenu::s_isPause, cmnReason);
++#if !defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++            visit(&Config::MusicAttenuation, AudioPatches::CanAttenuate(), &Localise("Options_Desc_OSNotSupported"));
++            visit(&Config::BattleTheme, true);
++#endif
+             break;
+ 
+         case 3: // VIDEO
+         {
+-            DrawConfigOption(rowCount++, yOffset, &Config::WindowSize,
++#if !defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++            visit(&Config::WindowSize,
+                 !Config::Fullscreen, &Localise("Options_Desc_NotAvailableFullscreen"),
+                 0, 0, (int32_t)GameWindow::GetDisplayModes().size() - 1, false);
+ 
+@@ -1266,26 +1265,53 @@ static void DrawConfigOptions()
+             if (Config::Fullscreen && displayCount <= 1)
+                 monitorReason = &Localise("Options_Desc_NotAvailableHardware");
+ 
+-            DrawConfigOption(rowCount++, yOffset, &Config::Monitor, canChangeMonitor, monitorReason, 0, 0, displayCount - 1, false);
+-
+-            DrawConfigOption(rowCount++, yOffset, &Config::AspectRatio, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::ResolutionScale, true, nullptr, 0.25f, 1.0f, 2.0f);
+-            DrawConfigOption(rowCount++, yOffset, &Config::Fullscreen, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::VSync, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::FPS, true, nullptr, FPS_MIN, 120, FPS_MAX);
+-            DrawConfigOption(rowCount++, yOffset, &Config::Brightness, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::AntiAliasing, Config::AntiAliasing.InaccessibleValues.size() != 3, &Localise("Options_Desc_NotAvailableHardware"));
+-            DrawConfigOption(rowCount++, yOffset, &Config::TransparencyAntiAliasing, Config::AntiAliasing != EAntiAliasing::None, &Localise("Options_Desc_NotAvailableMSAA"));
+-            DrawConfigOption(rowCount++, yOffset, &Config::ShadowResolution, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::GITextureFiltering, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::MotionBlur, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::XboxColorCorrection, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::CutsceneAspectRatio, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::UIAlignmentMode, true);
++            visit(&Config::Monitor, canChangeMonitor, monitorReason, 0, 0, displayCount - 1, false);
++#endif
++
++            visit(&Config::AspectRatio, true);
++            visit(&Config::ResolutionScale, true, nullptr, 0.25f, 1.0f, 2.0f);
++#if !defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++            visit(&Config::Fullscreen, true);
++#endif
++            visit(&Config::VSync, true);
++            visit(&Config::FPS, true, nullptr, FPS_MIN, 120, FPS_MAX);
++            visit(&Config::Brightness, true);
++            visit(&Config::AntiAliasing, Config::AntiAliasing.InaccessibleValues.size() != 3, &Localise("Options_Desc_NotAvailableHardware"));
++            visit(&Config::TransparencyAntiAliasing, Config::AntiAliasing != EAntiAliasing::None, &Localise("Options_Desc_NotAvailableMSAA"));
++            visit(&Config::ShadowResolution, true);
++            visit(&Config::GITextureFiltering, true);
++            visit(&Config::MotionBlur, true);
++#if !defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++            visit(&Config::XboxColorCorrection, true);
++#endif
++            visit(&Config::CutsceneAspectRatio, true);
++            visit(&Config::UIAlignmentMode, true);
+ 
+             break;
+         }
+     }
++}
++
++static void DrawConfigOptions()
++{
++    auto drawList = ImGui::GetBackgroundDrawList();
++    auto clipRectMin = drawList->GetClipRectMin();
++    auto clipRectMax = drawList->GetClipRectMax();
++
++    drawList->PushClipRect({ clipRectMin.x, clipRectMin.y }, { clipRectMax.x, clipRectMax.y - Scale(OPTION_CLIP_PADDING) });
++
++    g_selectedItem = nullptr;
++
++    float gridSize = Scale(GRID_SIZE);
++    float optionHeightWithPadding = gridSize * OPTION_ROW_GRIDS;
++    float yOffset = -g_firstVisibleRowIndex * optionHeightWithPadding;
++
++    int32_t rowCount = 0;
++
++    VisitConfigOptions([&](auto* config, auto... args)
++    {
++        DrawConfigOption(rowCount++, yOffset, config, args...);
++    });
+ 
+     auto inputState = SWA::CInputState::GetInstance();
+ 
+@@ -1363,7 +1389,11 @@ static void DrawConfigOptions()
+     g_upWasHeld = upIsHeld;
+     g_downWasHeld = downIsHeld;
+ 
+-    int32_t visibleRowCount = int32_t(floor((clipRectMax.y - clipRectMin.y) / optionHeightWithPadding));
++    float viewportHeight = clipRectMax.y - clipRectMin.y;
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    viewportHeight -= Scale(OPTION_CLIP_PADDING);
++#endif
++    int32_t visibleRowCount = std::max(1, int32_t(floor(viewportHeight / optionHeightWithPadding)));
+ 
+     bool disableMoveAnimation = false;
+ 
+@@ -1418,10 +1448,22 @@ static void DrawSettingsPanel(ImVec2 settingsMin, ImVec2 settingsMax)
+ {
+     auto drawList = ImGui::GetBackgroundDrawList();
+ 
++    double categoryMotion = g_isStage ? 1.0 : ComputeMotion(g_appearTime, CONTAINER_CATEGORY_TIME, CONTAINER_CATEGORY_DURATION);
++    if (categoryMotion > 0.0)
++        UpdateCategory();
++
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    int32_t rowCount = 0;
++    VisitConfigOptions([&](auto...) { ++rowCount; });
++    // Container insets and the tab strip use eleven grid units altogether.
++    const float listHeight = Scale(GRID_SIZE * (12.0f + rowCount * OPTION_ROW_GRIDS) + OPTION_CLIP_PADDING);
++    settingsMax.y = std::min(settingsMax.y, settingsMin.y + listHeight);
++#endif
++
+     SetProceduralOrigin(settingsMin);
+     DrawContainer(settingsMin, settingsMax, true);
+ 
+-    if (DrawCategories())
++    if (DrawCategories(categoryMotion))
+     {
+         DrawConfigOptions();
+ 
+diff --git a/UnleashedRecomp/user/config.cpp b/UnleashedRecomp/user/config.cpp
+index a5824b6..821197d 100644
+--- a/UnleashedRecomp/user/config.cpp
++++ b/UnleashedRecomp/user/config.cpp
+@@ -829,6 +829,12 @@ void Config::Load()
+     {
+         LOGFN_ERROR("Failed to parse configuration: {}", err.what());
+     }
++
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    // Use PS3 prompts for existing Arcade installs as well as new profiles.
++    ControllerIcons = EControllerIcons::PlayStation;
++    Subtitles = false;
++#endif
+ }
+ 
+ void Config::Save()
+diff --git a/UnleashedRecomp/user/config_def.h b/UnleashedRecomp/user/config_def.h
+index 80eb29c..070f671 100644
+--- a/UnleashedRecomp/user/config_def.h
++++ b/UnleashedRecomp/user/config_def.h
+@@ -3,7 +3,11 @@
+ 
+ CONFIG_DEFINE_ENUM_LOCALISED("System", ELanguage, Language, ELanguage::English);
+ CONFIG_DEFINE_ENUM_LOCALISED("System", EVoiceLanguage, VoiceLanguage, EVoiceLanguage::English);
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++CONFIG_DEFINE_LOCALISED("System", bool, Subtitles, false);
++#else
+ CONFIG_DEFINE_LOCALISED("System", bool, Subtitles, true);
++#endif
+ CONFIG_DEFINE_LOCALISED("System", bool, Hints, true);
+ CONFIG_DEFINE_LOCALISED("System", bool, ControlTutorial, true);
+ CONFIG_DEFINE_LOCALISED("System", bool, AchievementNotifications, true);
+@@ -14,7 +18,11 @@ CONFIG_DEFINE_ENUM_LOCALISED("Input", ECameraRotationMode, HorizontalCamera, ECa
+ CONFIG_DEFINE_ENUM_LOCALISED("Input", ECameraRotationMode, VerticalCamera, ECameraRotationMode::Normal);
+ CONFIG_DEFINE_LOCALISED("Input", bool, Vibration, true);
+ CONFIG_DEFINE_LOCALISED("Input", bool, AllowBackgroundInput, false);
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++CONFIG_DEFINE_ENUM_LOCALISED("Input", EControllerIcons, ControllerIcons, EControllerIcons::PlayStation);
++#else
+ CONFIG_DEFINE_ENUM_LOCALISED("Input", EControllerIcons, ControllerIcons, EControllerIcons::Auto);
++#endif
+ 
+ CONFIG_DEFINE_ENUM("Bindings", SDL_Scancode, Key_A, SDL_SCANCODE_S);
+ CONFIG_DEFINE_ENUM("Bindings", SDL_Scancode, Key_B, SDL_SCANCODE_D);
+diff --git a/UnleashedRecomp/patches/arcade_music.h b/UnleashedRecomp/patches/arcade_music.h
+new file mode 100644
+index 0000000..32cb52d
+--- /dev/null
++++ b/UnleashedRecomp/patches/arcade_music.h
+@@ -0,0 +1,33 @@
++#pragma once
++
++#include <atomic>
++#include <filesystem>
++#include <random>
++#include <string_view>
++
++namespace ArcadeMusic
++{
++inline std::atomic<bool> useCrossWorlds{false};
++
++inline void BeginStage()
++{
++    static thread_local std::mt19937 random{std::random_device{}()};
++    useCrossWorlds.store(std::bernoulli_distribution{}(random), std::memory_order_relaxed);
++}
++
++inline std::filesystem::path AlternateBank(
++    const std::filesystem::path& original, const auto& gameData)
++{
++    if (!useCrossWorlds.load(std::memory_order_relaxed) || original.parent_path().filename() != "Sound")
++        return original;
++
++    const auto cue = original.filename();
++    if (cue != "bgm_stg_myk.csb" && cue != "bgm_stg_myk_act1.csb" &&
++        cue != "bgm_stg_euc.csb" && cue != "bgm_stg_chn.csb")
++        return original;
++
++    const auto alternate = gameData() / "ArcadeMusic" / cue;
++    std::error_code error;
++    return std::filesystem::is_regular_file(alternate, error) ? alternate : original;
++}
++}

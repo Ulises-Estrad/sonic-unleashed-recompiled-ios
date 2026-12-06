@@ -152,6 +152,7 @@ python tools/extend_arcade_data.py \
 python tools/inject_userdata_into_ipa.py \
   --compiled-ipa /path/to/Sonic-Unleashed-Code-Only.ipa \
   --data-root /path/to/playtest-data \
+  --compression-level 6 \
   --output /path/to/Sonic-Unleashed-1.0.19-Playtest.ipa
 ```
 

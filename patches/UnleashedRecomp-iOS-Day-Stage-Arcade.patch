@@ -1039,15 +1039,16 @@ index 7623552..5b9a424 100644
              break;
          }
 diff --git a/UnleashedRecomp/kernel/io/file_system.cpp b/UnleashedRecomp/kernel/io/file_system.cpp
-index a765d12..4dfac62 100644
+index a765d12..6dc801d 100644
 --- a/UnleashedRecomp/kernel/io/file_system.cpp
 +++ b/UnleashedRecomp/kernel/io/file_system.cpp
-@@ -8,6 +8,55 @@
+@@ -8,6 +8,56 @@
  #include <user/config.h>
  #include <stdafx.h>
  
 +#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
 +#include <patches/arcade_music.h>
++#include <user/paths.h>
 +#endif
 +
 +#if defined(UNLEASHED_RECOMP_IOS)
@@ -1098,7 +1099,7 @@ index a765d12..4dfac62 100644
  struct FileHandle : KernelObject
  {
      std::fstream stream;
-@@ -71,8 +120,8 @@ struct FindHandle : KernelObject
+@@ -71,8 +121,8 @@ struct FindHandle : KernelObject
              lpFindFileData->dwFileAttributes = ByteSwap(FILE_ATTRIBUTE_NORMAL);
  
          strncpy(lpFindFileData->cFileName, (const char *)(iterator->first.c_str()), sizeof(lpFindFileData->cFileName));
@@ -1109,7 +1110,7 @@ index a765d12..4dfac62 100644
          lpFindFileData->ftCreationTime = {};
          lpFindFileData->ftLastAccessTime = {};
          lpFindFileData->ftLastWriteTime = {};
-@@ -94,6 +143,9 @@ FileHandle* XCreateFileA
+@@ -94,6 +144,9 @@ FileHandle* XCreateFileA
      assert(((dwCreationDisposition & ~(CREATE_NEW | CREATE_ALWAYS)) == 0) && "Unknown creation disposition bits.");
  
      std::filesystem::path filePath = FileSystem::ResolvePath(lpFileName, true);
@@ -1119,7 +1120,7 @@ index a765d12..4dfac62 100644
      std::fstream fileStream;
      std::ios::openmode fileOpenMode = std::ios::binary;
      if (dwDesiredAccess & (GENERIC_READ | FILE_READ_DATA))
-@@ -107,14 +159,26 @@ FileHandle* XCreateFileA
+@@ -107,14 +160,26 @@ FileHandle* XCreateFileA
      }
  
      fileStream.open(filePath, fileOpenMode);

@@ -112,13 +112,13 @@ class Archives:
                 position = len(output)
                 offset = 20 + len(name)
                 offset += (-(position + offset)) % alignment
+                # HedgeArcPack aligns the start of each payload only. The next
+                # record begins immediately after this payload.
                 length = offset + len(entry.data)
-                length += (-length) % 4
                 output.extend(struct.pack("<5I", length, len(entry.data), offset, *entry.stamp))
                 output.extend(name)
                 output.extend(bytes(offset - 20 - len(name)))
                 output.extend(entry.data)
-                output.extend(bytes(length - offset - len(entry.data)))
             path.write_bytes(output)
             sizes[index] = len(output)
             if self.entries(path)[1] != entries:
@@ -278,6 +278,9 @@ def prepare(baseline: Path, boss_data: Path, apotos: Path, masters: Path, decode
                 shutil.copy2(entry, game / entry.name)
         shutil.copytree(day / "Packed" / ACT5, game / "Packed" / ACT5)
         shutil.copytree(day / "work" / ACT5, mod / "work" / ACT5, dirs_exist_ok=True)
+        # The stage's PicIndex already selects the author's daytime thumbnail.
+        for filename in ("+WorldMap.arl", "+WorldMap.ar.00"):
+            shutil.copy2(day / filename, mod / filename)
         for family in ("+SonicActionCommon_Mykonos", "+#SonicActionCommon_Mykonos", "+#SystemCommon", "+Application"):
             for entry in main.glob(f"{family}.*"):
                 shutil.copy2(entry, mod / entry.name)

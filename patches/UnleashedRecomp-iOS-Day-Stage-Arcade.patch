@@ -3277,10 +3277,10 @@ index 0000000..aa87ea3
 +}
 diff --git a/UnleashedRecomp/patches/arcade_selector_patches.cpp b/UnleashedRecomp/patches/arcade_selector_patches.cpp
 new file mode 100644
-index 0000000..b26cd4a
+index 0000000..551f622
 --- /dev/null
 +++ b/UnleashedRecomp/patches/arcade_selector_patches.cpp
-@@ -0,0 +1,499 @@
+@@ -0,0 +1,494 @@
 +#include <api/SWA.h>
 +#include <cpu/guest_stack_var.h>
 +#include <kernel/function.h>
@@ -3427,17 +3427,6 @@ index 0000000..b26cd4a
 +    __imp__sub_82588948(ctx, base);
 +}
 +
-+// Stage launch is explicit: the world-map owner can survive into loading, so
-+// its destructor is not a reliable lifetime boundary for a separate overlay.
-+PPC_FUNC(sub_82588E78)
-+{
-+#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
-+    ArcadeMusic::BeginStage();
-+    ArcadeCountryCaption::SetVisible(false);
-+#endif
-+    __imp__sub_82588E78(ctx, base);
-+}
-+
 +namespace
 +{
 +    unsigned countryIndex = 0;
@@ -3448,15 +3437,6 @@ index 0000000..b26cd4a
 +    struct CachedInputSnapshot { uint32_t address; std::array<uint8_t, 0x30> bytes; };
 +    std::vector<CachedInputSnapshot> cachedInputs;
 +    SWA::SPadState nativeListPad{};
-+
-+    const ArcadeNative::Stage* FindStage(const char* sequence)
-+    {
-+        if (sequence)
-+            for (const auto& stage : ArcadeNative::stages)
-+                if (stage.sequence == sequence)
-+                    return &stage;
-+        return nullptr;
-+    }
 +
 +    const char* GuestString(uint8_t* base, uint32_t field)
 +    {
@@ -3552,6 +3532,21 @@ index 0000000..b26cd4a
 +    }
 +}
 +
++PPC_FUNC(sub_82588E78)
++{
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    // The native confirmation copies the selected row's launch sequence to
++    // the world-map owner at +0xA8 before entering this transition.
++    const auto* sequence = GuestString(base, ctx.r3.u32 + 0xA8);
++    const auto* stage = sequence ? ArcadeNative::FindStage(sequence) : nullptr;
++    const bool alternate = ArcadeMusic::BeginStage(stage);
++    if (stage)
++        LOGFN("Arcade music: {} uses {}", stage->sequence, alternate ? "CrossWorlds" : "original");
++    ArcadeCountryCaption::SetVisible(false);
++#endif
++    __imp__sub_82588E78(ctx, base);
++}
++
 +PPC_FUNC(sub_8256D338)
 +{
 +    const uint32_t owner = ctx.r3.u32;
@@ -3612,7 +3607,7 @@ index 0000000..b26cd4a
 +PPC_FUNC(sub_8251F900)
 +{
 +#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
-+    if (FindStage(GuestString(base, ctx.r3.u32)))
++    if (const auto* sequence = GuestString(base, ctx.r3.u32); sequence && ArcadeNative::FindStage(sequence))
 +    {
 +        ctx.r3.u64 = 1;
 +        return;
@@ -3791,19 +3786,27 @@ index 0000000..452f745
 +void ArcadeWorldMapUpdate(PPCContext& ctx, uint8_t* base);
 diff --git a/UnleashedRecomp/patches/arcade_native_catalog.h b/UnleashedRecomp/patches/arcade_native_catalog.h
 new file mode 100644
-index 0000000..db76b9f
+index 0000000..b1ec114
 --- /dev/null
 +++ b/UnleashedRecomp/patches/arcade_native_catalog.h
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,81 @@
 +#pragma once
 +#include <array>
 +#include <string_view>
 +
 +namespace ArcadeNative
 +{
-+struct Stage { unsigned country; unsigned order; std::string_view sequence; const char* label; const char* labelKey = ""; };
++struct Stage
++{
++    unsigned country;
++    unsigned order;
++    std::string_view sequence;
++    const char* label;
++    const char* labelKey = "";
++    bool allowAlternateMusic = true;
++};
 +inline constexpr std::array<Stage, 52> stages{{
-+    {0, 0, "GoToMykonosTutorial", "Act 1"},
++    {0, 0, "GoToMykonosTutorial", "Act 1", "", false},
 +    {0, 1, "GoToMykonosAction", "Act 2"},
 +    {0, 2, "PlayMykonosActionSub01", "Act 3"},
 +    {0, 3, "PlayMykonosActionSub02", "Act 4"},
@@ -3817,7 +3820,7 @@ index 0000000..db76b9f
 +    {3, 4, "PlayAfricaActionSub04", "Act 5"},
 +    {3, 5, "PlayAfricaActionSub05", "Act 1 (Hard)"},
 +    {3, 6, "PlayAfricaActionSub06", "Act 3 (Hard)"},
-+    {3, 7, "GoToAfricaBoss", "Egg Beetle", nullptr},
++    {3, 7, "GoToAfricaBoss", "Egg Beetle", nullptr, false},
 +    {1, 0, "GoToEUAction", "Act 1"},
 +    {1, 1, "PlayEUActionSub01", "Act 2"},
 +    {1, 2, "PlayEUActionSub02", "Act 3"},
@@ -3825,7 +3828,7 @@ index 0000000..db76b9f
 +    {1, 4, "PlayEUActionSub04", "Act 5"},
 +    {1, 5, "PlayEUActionSub05", "Act 1 (Hard)"},
 +    {1, 6, "PlayEUActionSub06", "Act 2 (Hard)"},
-+    {1, 7, "GoToEUBoss", "Egg Devil Ray", nullptr},
++    {1, 7, "GoToEUBoss", "Egg Devil Ray", nullptr, false},
 +    {2, 0, "GoToChinaAction", "Act 1"},
 +    {2, 1, "PlayChinaActionSub03", "Act 2"},
 +    {2, 2, "PlayChinaActionSub04", "Act 3"},
@@ -3839,7 +3842,7 @@ index 0000000..db76b9f
 +    {6, 3, "PlayBeachActionSub01", "Act 4"},
 +    {6, 4, "PlayBeachActionSub03", "Act 5"},
 +    {6, 5, "PlayBeachActionSub05", "Act 1 (Hard)"},
-+    {6, 6, "GoToBeachBoss", "Egg Lancer", nullptr},
++    {6, 6, "GoToBeachBoss", "Egg Lancer", nullptr, false},
 +    {4, 0, "GoToSnowAction", "Act 1"},
 +    {4, 1, "PlaySnowActionSub01", "Act 2"},
 +    {4, 2, "PlaySnowActionSub02", "Act 3"},
@@ -3856,6 +3859,15 @@ index 0000000..db76b9f
 +    {7, 3, "PlayNYActionSub03", "Act 1 (Hard)"},
 +    {8, 0, "GoToEggManLandAction", "Act 1"},
 +}};
++
++inline constexpr const Stage* FindStage(std::string_view sequence)
++{
++    for (const auto& stage : stages)
++        if (stage.sequence == sequence)
++            return &stage;
++    return nullptr;
++}
++
 +inline constexpr std::array<unsigned, 9> countryOrder{0, 3, 1, 2, 6, 4, 5, 7, 8};
 +inline constexpr std::array<const char*, 9> countryNames{"Apotos", "Spagonia", "Chun-Nan", "Mazuri", "Holoska", "Shamar", "Adabat", "Empire City", "Eggmanland"};
 +}
@@ -4799,7 +4811,7 @@ index b187f59..d516a1e 100644
      target_compile_options(XenosRecomp PRIVATE -Wno-switch -Wno-unused-variable -Wno-null-arithmetic -fms-extensions)
  endif()
 diff --git a/UnleashedRecomp/ui/options_menu.cpp b/UnleashedRecomp/ui/options_menu.cpp
-index 33ac5c6..ef35654 100644
+index 33ac5c6..1188384 100644
 --- a/UnleashedRecomp/ui/options_menu.cpp
 +++ b/UnleashedRecomp/ui/options_menu.cpp
 @@ -442,13 +442,8 @@ static void ResetSelection()
@@ -4906,8 +4918,8 @@ index 33ac5c6..ef35654 100644
 +            visit(&Config::MasterVolume, true);
 +            visit(&Config::MusicVolume, true);
 +            visit(&Config::EffectsVolume, true);
-+            visit(&Config::ChannelConfiguration, !OptionsMenu::s_isPause, cmnReason);
 +#if !defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++            visit(&Config::ChannelConfiguration, !OptionsMenu::s_isPause, cmnReason);
 +            visit(&Config::MusicAttenuation, AudioPatches::CanAttenuate(), &Localise("Options_Desc_OSNotSupported"));
 +            visit(&Config::BattleTheme, true);
 +#endif
@@ -4959,9 +4971,9 @@ index 33ac5c6..ef35654 100644
 +            visit(&Config::MotionBlur, true);
 +#if !defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
 +            visit(&Config::XboxColorCorrection, true);
-+#endif
 +            visit(&Config::CutsceneAspectRatio, true);
 +            visit(&Config::UIAlignmentMode, true);
++#endif
  
              break;
          }
@@ -5029,24 +5041,28 @@ index 33ac5c6..ef35654 100644
          DrawConfigOptions();
  
 diff --git a/UnleashedRecomp/user/config.cpp b/UnleashedRecomp/user/config.cpp
-index a5824b6..821197d 100644
+index a5824b6..6f117ae 100644
 --- a/UnleashedRecomp/user/config.cpp
 +++ b/UnleashedRecomp/user/config.cpp
-@@ -829,6 +829,12 @@ void Config::Load()
+@@ -829,6 +829,16 @@ void Config::Load()
      {
          LOGFN_ERROR("Failed to parse configuration: {}", err.what());
      }
 +
 +#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
-+    // Use PS3 prompts for existing Arcade installs as well as new profiles.
++    // Apply Arcade's fixed settings when upgrading an existing profile.
 +    ControllerIcons = EControllerIcons::PlayStation;
 +    Subtitles = false;
++    ChannelConfiguration = EChannelConfiguration::Surround;
++    UIAlignmentMode = EUIAlignmentMode::Edge;
++    CutsceneAspectRatio = ECutsceneAspectRatio::Original;
++    HomingAttackOnJump = true;
 +#endif
  }
  
  void Config::Save()
 diff --git a/UnleashedRecomp/user/config_def.h b/UnleashedRecomp/user/config_def.h
-index 80eb29c..070f671 100644
+index 80eb29c..cb11036 100644
 --- a/UnleashedRecomp/user/config_def.h
 +++ b/UnleashedRecomp/user/config_def.h
 @@ -3,7 +3,11 @@
@@ -5073,14 +5089,39 @@ index 80eb29c..070f671 100644
  
  CONFIG_DEFINE_ENUM("Bindings", SDL_Scancode, Key_A, SDL_SCANCODE_S);
  CONFIG_DEFINE_ENUM("Bindings", SDL_Scancode, Key_B, SDL_SCANCODE_D);
+@@ -42,7 +50,11 @@ CONFIG_DEFINE_ENUM("Bindings", SDL_Scancode, Key_RightStickRight, SDL_SCANCODE_U
+ CONFIG_DEFINE_LOCALISED("Audio", float, MasterVolume, 1.0f);
+ CONFIG_DEFINE_LOCALISED("Audio", float, MusicVolume, 1.0f);
+ CONFIG_DEFINE_LOCALISED("Audio", float, EffectsVolume, 1.0f);
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++CONFIG_DEFINE_ENUM_LOCALISED("Audio", EChannelConfiguration, ChannelConfiguration, EChannelConfiguration::Surround);
++#else
+ CONFIG_DEFINE_ENUM_LOCALISED("Audio", EChannelConfiguration, ChannelConfiguration, EChannelConfiguration::Stereo);
++#endif
+ CONFIG_DEFINE_LOCALISED("Audio", bool, MusicAttenuation, false);
+ CONFIG_DEFINE_LOCALISED("Audio", bool, BattleTheme, true);
+ 
+@@ -88,7 +100,11 @@ CONFIG_DEFINE_HIDDEN("Codes", bool, EnableObjectCollisionDebugView, false);
+ CONFIG_DEFINE_HIDDEN("Codes", bool, EnableStageCollisionDebugView, false);
+ CONFIG_DEFINE_HIDDEN("Codes", bool, FixEggmanlandUsingEventGalleryTransition, false);
+ CONFIG_DEFINE_HIDDEN("Codes", bool, FixUnleashOutOfControlDrain, false);
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++CONFIG_DEFINE_HIDDEN("Codes", bool, HomingAttackOnJump, true);
++#else
+ CONFIG_DEFINE_HIDDEN("Codes", bool, HomingAttackOnJump, false);
++#endif
+ CONFIG_DEFINE_HIDDEN("Codes", bool, HUDToggleKey, false);
+ CONFIG_DEFINE_HIDDEN("Codes", bool, SaveScoreAtCheckpoints, false);
+ CONFIG_DEFINE_HIDDEN("Codes", bool, SkipIntroLogos, false);
 diff --git a/UnleashedRecomp/patches/arcade_music.h b/UnleashedRecomp/patches/arcade_music.h
 new file mode 100644
-index 0000000..32cb52d
+index 0000000..ae3a9a1
 --- /dev/null
 +++ b/UnleashedRecomp/patches/arcade_music.h
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,67 @@
 +#pragma once
 +
++#include "arcade_native_catalog.h"
 +#include <atomic>
 +#include <filesystem>
 +#include <random>
@@ -5088,23 +5129,56 @@ index 0000000..32cb52d
 +
 +namespace ArcadeMusic
 +{
-+inline std::atomic<bool> useCrossWorlds{false};
++enum class CrossWorldsBank { None, WindmillIsle, RooftopRun, DragonRoad };
++inline std::atomic<CrossWorldsBank> chosenBank{CrossWorldsBank::None};
 +
-+inline void BeginStage()
++inline constexpr CrossWorldsBank BankForStage(const ArcadeNative::Stage* stage)
 +{
-+    static thread_local std::mt19937 random{std::random_device{}()};
-+    useCrossWorlds.store(std::bernoulli_distribution{}(random), std::memory_order_relaxed);
++    if (!stage || !stage->allowAlternateMusic)
++        return CrossWorldsBank::None;
++
++    switch (stage->country)
++    {
++        case 0: return CrossWorldsBank::WindmillIsle;
++        case 1: return CrossWorldsBank::RooftopRun;
++        case 2: return CrossWorldsBank::DragonRoad;
++        default: return CrossWorldsBank::None;
++    }
++}
++
++inline bool BeginStage(const ArcadeNative::Stage* stage)
++{
++    auto bank = BankForStage(stage);
++    if (bank != CrossWorldsBank::None)
++    {
++        static thread_local std::mt19937 random{std::random_device{}()};
++        if (!std::bernoulli_distribution{}(random))
++            bank = CrossWorldsBank::None;
++    }
++    chosenBank.store(bank, std::memory_order_relaxed);
++    return bank != CrossWorldsBank::None;
++}
++
++inline constexpr bool MatchesCue(CrossWorldsBank bank, std::string_view cue)
++{
++    switch (bank)
++    {
++        case CrossWorldsBank::WindmillIsle: return cue == "bgm_stg_myk.csb" || cue == "bgm_stg_myk_act1.csb";
++        case CrossWorldsBank::RooftopRun: return cue == "bgm_stg_euc.csb";
++        case CrossWorldsBank::DragonRoad: return cue == "bgm_stg_chn.csb";
++        default: return false;
++    }
 +}
 +
 +inline std::filesystem::path AlternateBank(
 +    const std::filesystem::path& original, const auto& gameData)
 +{
-+    if (!useCrossWorlds.load(std::memory_order_relaxed) || original.parent_path().filename() != "Sound")
++    const auto bank = chosenBank.load(std::memory_order_relaxed);
++    if (bank == CrossWorldsBank::None || original.parent_path().filename() != "Sound")
 +        return original;
 +
 +    const auto cue = original.filename();
-+    if (cue != "bgm_stg_myk.csb" && cue != "bgm_stg_myk_act1.csb" &&
-+        cue != "bgm_stg_euc.csb" && cue != "bgm_stg_chn.csb")
++    if (!MatchesCue(bank, cue.string()))
 +        return original;
 +
 +    const auto alternate = gameData() / "ArcadeMusic" / cue;

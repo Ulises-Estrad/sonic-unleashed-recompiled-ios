@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
+import re
 import struct
 import subprocess
 
@@ -113,6 +115,52 @@ def prepare_stem(pcm: bytes, rate: int, channels: int) -> bytes:
     ], input=pcm)
 
 
+def measure_loudness(audio: bytes, input_format: list[str]) -> tuple[float, float]:
+    result = subprocess.run([
+        "ffmpeg", "-hide_banner", "-nostats", *input_format, "-i", "pipe:0",
+        "-af", "ebur128=peak=true:framelog=verbose", "-f", "null", "-",
+    ], input=audio, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True)
+    summary = result.stderr.decode().rsplit("Summary:", 1)[-1]
+    integrated = re.search(r"\bI:\s*(-?[\d.]+) LUFS", summary)
+    true_peak = re.search(r"\bPeak:\s*(-?[\d.]+) dBFS", summary)
+    if not integrated or not true_peak:
+        raise ValueError("Cannot measure loudness for a silent or invalid music stem")
+    return float(integrated[1]), float(true_peak[1])
+
+
+def match_loudness(
+    stem: bytes, start: int, end: int, rate: int, channels: int, stock_loop: bytes,
+) -> tuple[bytes, float]:
+    pcm_format = ["-f", "s16le", "-ar", str(rate), "-ac", str(channels)]
+    stock_level, _ = measure_loudness(stock_loop, ["-f", "adx"])
+    frame_bytes = channels * 2
+    loop = slice(start * frame_bytes, end * frame_bytes)
+    loop_level, _ = measure_loudness(stem[loop], pcm_format)
+    _, peak = measure_loudness(stem, pcm_format)
+    ceiling_db = -1.5
+    gain = stock_level - loop_level
+    for _ in range(6):
+        volume = f"volume={gain:.4f}dB"
+        if peak + gain > ceiling_db:
+            # Use a look-ahead limiter only when linear gain would clip.
+            # Oversampling and headroom account for true peaks and ADX rounding.
+            limit = math.pow(10, ceiling_db / 20)
+            volume = (f"aresample=192000,{volume},alimiter=limit={limit:.6f}:"
+                      f"attack=5:release=50:level=false:latency=true,aresample={rate}")
+        normalized = subprocess.check_output([
+            "ffmpeg", "-v", "error", *pcm_format, "-i", "-", "-af", volume,
+            "-f", "s16le", "-",
+        ], input=stem)
+        if len(normalized) != len(stem):
+            raise ValueError("Loudness matching changed the frame count of a music stem")
+        measured, _ = measure_loudness(normalized[loop], pcm_format)
+        error = stock_level - measured
+        if abs(error) <= 0.25:
+            return normalized, stock_level
+        gain += error
+    raise ValueError(f"Could not match the music stem to {stock_level:.1f} LUFS")
+
+
 def encode_adx(pcm: bytes, start: int, end: int, rate: int, channels: int) -> tuple[bytes, int]:
     frame_size = channels * 2
     pcm = pcm[start * frame_size:end * frame_size]
@@ -130,7 +178,7 @@ def encode_adx(pcm: bytes, start: int, end: int, rate: int, channels: int) -> tu
     return adx[:12] + struct.pack(">I", count) + adx[16:], count
 
 
-def replace_music(bank: bytes, master: tuple[bytes, int, int]) -> bytes:
+def replace_music(bank: bytes, master: tuple[bytes, int, int], cue: str) -> bytes:
     top = CueTable(bank)
     sound_row = 3
     if top.value(sound_row, "ttype") != 4:
@@ -150,8 +198,14 @@ def replace_music(bank: bytes, master: tuple[bytes, int, int]) -> bytes:
         stem = prepare_stem(pcm, rate, channels)
         stem_start = round(start * rate / 48000)
         stem_end = round(end * rate / 48000)
+        stem, stock_level = match_loudness(stem, stem_start, stem_end, rate, channels, aax.blob(1, "data"))
         intro, intro_count = encode_adx(stem, 0, stem_start, rate, channels)
         loop, loop_count = encode_adx(stem, stem_start, stem_end, rate, channels)
+        measured, peak = measure_loudness(loop, ["-f", "adx"])
+        if abs(measured - stock_level) > 0.5 or peak > -0.2:
+            raise ValueError(f"Encoded {cue} stem {index} misses the loudness or peak target")
+        print(f"{cue} {'normal' if index == 0 else 'boost'} loop: "
+              f"stock {stock_level:.2f}, CrossWorlds {measured:.2f} LUFS, peak {peak:.2f} dBTP")
         replacements[index] = aax.rebuild("data", {0: intro, 1: loop})
         counts[index, "nsmpl"] = intro_count + loop_count
     return top.rebuild("utf", {sound_row: elements.rebuild("data", replacements, counts)})
@@ -160,7 +214,7 @@ def replace_music(bank: bytes, master: tuple[bytes, int, int]) -> bytes:
 def build(sound: Path, masters: Path, output: Path) -> None:
     output.mkdir(parents=True, exist_ok=True)
     for cue, filename in TRACKS.items():
-        replaced = replace_music((sound / f"{cue}.csb").read_bytes(), decode_master(masters / filename))
+        replaced = replace_music((sound / f"{cue}.csb").read_bytes(), decode_master(masters / filename), cue)
         target = output / f"{cue}.csb"
         target.write_bytes(replaced)
         print(f"{target.name}: {len(replaced):,} bytes")

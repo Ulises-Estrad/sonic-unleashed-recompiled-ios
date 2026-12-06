@@ -101,16 +101,30 @@ def decode_master(master: Path) -> tuple[bytes, int, int]:
     return pcm, start, end
 
 
-def encode_adx(pcm: bytes, start: int, end: int, rate: int, channels: int) -> tuple[bytes, int]:
-    filters = "lowpass=f=1700" if channels == 1 else "anull"
-    adx = subprocess.check_output([
+def prepare_stem(pcm: bytes, rate: int, channels: int) -> bytes:
+    if (rate, channels) == (48000, 2):
+        return pcm
+    filters = ["-af", "lowpass=f=1700"] if channels == 1 else []
+    # Process the complete stem before splitting it so the boost filter has
+    # its normal history at the loop point, instead of starting from silence.
+    return subprocess.check_output([
         "ffmpeg", "-v", "error", "-f", "s16le", "-ar", "48000", "-ac", "2", "-i", "-",
-        "-af", filters, "-ar", str(rate), "-ac", str(channels),
-        "-c:a", "adpcm_adx", "-f", "adx", "-",
-    ], input=pcm[start * 4:end * 4])
+        *filters, "-ar", str(rate), "-ac", str(channels), "-f", "s16le", "-",
+    ], input=pcm)
+
+
+def encode_adx(pcm: bytes, start: int, end: int, rate: int, channels: int) -> tuple[bytes, int]:
+    frame_size = channels * 2
+    pcm = pcm[start * frame_size:end * frame_size]
+    if len(pcm) != (end - start) * frame_size:
+        raise ValueError("ADX segment extends beyond the prepared stem")
+    adx = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-f", "s16le", "-ar", str(rate), "-ac", str(channels),
+        "-i", "-", "-c:a", "adpcm_adx", "-f", "adx", "-",
+    ], input=pcm)
     if adx[:2] != b"\x80\x00" or adx[7] != channels:
         raise ValueError("Encoder produced an unexpected ADX stream")
-    count = round((end - start) * rate / 48000)
+    count = end - start
     # FFmpeg cannot seek back to write the sample count on stdout. Supply
     # the real count so the native decoder skips final ADPCM block padding.
     return adx[:12] + struct.pack(">I", count) + adx[16:], count
@@ -133,8 +147,11 @@ def replace_music(bank: bytes, master: tuple[bytes, int, int]) -> bytes:
         aax = CueTable(elements.blob(index, "data"))
         if [aax.value(row, "lpflg") for row in range(len(aax.rows))] != [0, 1]:
             raise ValueError("Expected an intro followed by a repeatable ADX segment")
-        intro, intro_count = encode_adx(pcm, 0, start, rate, channels)
-        loop, loop_count = encode_adx(pcm, start, end, rate, channels)
+        stem = prepare_stem(pcm, rate, channels)
+        stem_start = round(start * rate / 48000)
+        stem_end = round(end * rate / 48000)
+        intro, intro_count = encode_adx(stem, 0, stem_start, rate, channels)
+        loop, loop_count = encode_adx(stem, stem_start, stem_end, rate, channels)
         replacements[index] = aax.rebuild("data", {0: intro, 1: loop})
         counts[index, "nsmpl"] = intro_count + loop_count
     return top.rebuild("utf", {sound_row: elements.rebuild("data", replacements, counts)})

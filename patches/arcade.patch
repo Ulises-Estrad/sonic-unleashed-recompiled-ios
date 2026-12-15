@@ -91,7 +91,17 @@ diff --git a/UnleashedRecomp/CMakeLists.txt b/UnleashedRecomp/CMakeLists.txt
  endif()
  
  target_link_libraries(UnleashedRecomp PRIVATE ${UNLEASHED_RECOMP_LINK_LIBS})
-@@ -706,3 +729,8 @@
+@@ -519,6 +542,9 @@
+         endif()
+ 
+         string(TOLOWER "${_dxc_arch}" _dxc_arch)
++        if(_dxc_arch STREQUAL "x86_64" OR _dxc_arch STREQUAL "amd64")
++            set(_dxc_arch "x64")
++        endif()
+         set(_dxc_bin "${_dxc_vendor_dir}/bin/${_dxc_arch}/dxc-macos")
+         set(_dxc_libdir "${_dxc_vendor_dir}/lib/${_dxc_arch}")
+ 
+@@ -706,3 +732,8 @@
  BIN2C(TARGET_OBJ UnleashedRecomp SOURCE_FILE "${RESOURCES_SOURCE_PATH}/sounds/sys_actstg_pausedecide.ogg" DEST_FILE "${RESOURCES_OUTPUT_PATH}/sounds/sys_actstg_pausedecide.ogg" ARRAY_NAME "g_sys_actstg_pausedecide")
  BIN2C(TARGET_OBJ UnleashedRecomp SOURCE_FILE "${RESOURCES_SOURCE_PATH}/sounds/sys_actstg_pausewinclose.ogg" DEST_FILE "${RESOURCES_OUTPUT_PATH}/sounds/sys_actstg_pausewinclose.ogg" ARRAY_NAME "g_sys_actstg_pausewinclose")
  BIN2C(TARGET_OBJ UnleashedRecomp SOURCE_FILE "${RESOURCES_SOURCE_PATH}/sounds/sys_actstg_pausewinopen.ogg" DEST_FILE "${RESOURCES_OUTPUT_PATH}/sounds/sys_actstg_pausewinopen.ogg" ARRAY_NAME "g_sys_actstg_pausewinopen")

@@ -85,6 +85,11 @@ jobs:
             "$GITHUB_WORKSPACE/tests/arcade_music_test.cpp" \
             -o "$RUNNER_TEMP/arcade-music-test"
           "$RUNNER_TEMP/arcade-music-test"
+          clang++ -std=c++20 -Wall -Wextra -Werror -pthread \
+            -I "$RUNNER_TEMP/UnleashedRecomp/UnleashedRecomp/gpu" \
+            "$GITHUB_WORKSPACE/tests/titan_voice_test.cpp" \
+            -o "$RUNNER_TEMP/titan-voice-test"
+          "$RUNNER_TEMP/titan-voice-test"
 
       - name: Compile and verify unsigned device IPA
         shell: bash
@@ -133,6 +138,7 @@ jobs:
               markers = (
                   b"SoloGaia/Finale.bin",
                   b"SoloGaia/Titan.bin",
+                  b"ja/triangle_growl",
                   b"M8_11_1 begin",
                   b"shader-warmup-1.0.17",
                   b"SDL_TOUCH_MOUSE_EVENTS",

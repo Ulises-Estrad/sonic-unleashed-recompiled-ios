@@ -5,6 +5,7 @@
 #include <user/paths.h>
 extern bool TitanOnResults();
 #include "titan_mix.h"
+#include "titan_voice.h"
 #include <fstream>
 #include <map>
 namespace TitanNative
@@ -93,7 +94,7 @@ struct File : ifstream
 };
 struct Audio : TitanMix::Bus
 {
-    map<S, vector<short>> snd;
+    TitanMix::Bank snd;
     atomic<float> level{0.f};
     atomic<bool> suspended{false};
     // A scene handoff or retry retires clips, not the shared output gain.
@@ -113,14 +114,12 @@ struct Audio : TitanMix::Bus
     }
     void play(S k, float g = .5f, float balance = 0.f)
     {
-        auto it = snd.find(k);
-        if (it == snd.end()) return;
-        bool voice = k.starts_with("hurt") || k.starts_with("punch") ||
-                     k == "kick1" || k == "kick2" || k == "triangle" || k == "triangle_growl";
+        const auto cue = TitanMix::selectCue(snd, k, Config::VoiceLanguage.Value == EVoiceLanguage::Japanese);
+        if (!cue.samples) return;
         if (k == "boost" && snd.contains("boostLoop") && snd.contains("boostJet"))
-            beginBoost(it->second,snd.at("boostLoop"),snd.at("boostJet"),g);
+            beginBoost(*cue.samples,snd.at("boostLoop"),snd.at("boostJet"),g);
         else
-            trigger(it->second, g, balance, voice);
+            trigger(*cue.samples, g, balance, cue.voice);
     }
 };
 static Audio stageAudio;

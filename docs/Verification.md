@@ -2,6 +2,24 @@
 
 The Windows route tests used a separate profile and scripted controller input in the game engine. The packaged executable also passed a fresh extraction and launch check. The test controls and capture hooks are absent from the release builds.
 
+## Titan.4 iOS attack fix
+
+The crash report matched the Titan.3 iPhone executable. It traced a Metal texture copy to the attack smear in `TitanNative::drawScene`. At default brightness, the effect could receive a display drawable. The copy routine treated that drawable as a regular texture and read from the wrong field.
+
+Titan combat now uses a separate texture on iOS. The smear checks the active target and its size before copying. It skips a frame if the target has just changed. The Metal backend resolves each texture through the correct object and rejects missing or [framebuffer-only textures](https://developer.apple.com/documentation/metal/mtltexture/isframebufferonly?language=objc) before starting the copy.
+
+| Windows engine test with iOS target selection | Outcome |
+| --- | --- |
+| Japanese, 75% scale, 50% brightness | Cleared all seven heads, entered Titan, paused and resumed, then reached Results and Arcade. All 1,472 attack samples came from the separate texture. |
+| English, 100% scale, 50% brightness | Took damage and finished Titan. All 1,454 samples stayed in bounds. |
+| Japanese, 75% scale, 51% brightness | Confirmed Restart during combat, resumed attacks at the Titan checkpoint, finished and returned to Arcade. |
+
+The copy test used a simulated encoder at three viewport sizes including 2796 × 1290. It covered unavailable targets, display-only resources and offscreen attacks. The [arm64 build](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/actions/runs/49669951473) passed the native tests. The packaged executable contains the new texture lookup and drawable check. The full IPA matched all 1,573 game files and reassembled from six verified pieces. A playthrough on physical iPhone hardware remains pending.
+
+| Full download | SHA-256 |
+| --- | --- |
+| `Arcade-iOS-1.0.19-Titan.4.ipa` | `bf125ad4fe019b189ef1de41842286963a1b4df7b9022f08ac101e3f7a4084c3` |
+
 ## Titan.3 voice update
 
 The Windows tests used separate profiles with the text and voice languages set independently. In both runs Sonic took damage twice, completed the fight with Triangle, played the ending once and returned from Results to Arcade.

@@ -1,12 +1,12 @@
 # Sonic Unleashed · Arcade
 
-**[Download for iOS and Windows](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/releases/tag/v1.0.19-titan.3)** · [Build guide](docs/Build.md) · [What was tested](docs/Verification.md) · [Original files](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/releases/tag/recovery-v1.0.3)
+**[Download for iOS and Windows](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/releases/tag/v1.0.19-titan.4)** · [Build guide](docs/Build.md) · [What was tested](docs/Verification.md) · [Original files](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/releases/tag/recovery-v1.0.3)
 
 Play 53 stages and boss encounters across nine countries using a controller. **Continue** opens the world map. Switch countries with L1 and R1, then move up or down to choose an act.
 
 ## Download
 
-The [Titan.3 download helper](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/releases/download/v1.0.19-titan.3/Get-Arcade.py) fetches the parts from GitHub, checks each one and saves one complete file beside the script. It needs Python 3.9 or newer. In the folder where you saved the helper, run the command for your platform.
+The [download helper](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/releases/download/v1.0.19-titan.4/Get-Arcade.py) fetches **Titan.4 for iOS** or **Titan.3 for Windows**, checks each part and saves one complete file beside the script. It needs Python 3.9 or newer. In the folder where you saved the helper, run the command for your platform.
 
 | Platform | Windows command | Open the result |
 | --- | --- | --- |
@@ -21,7 +21,9 @@ Keep your saves backed up. To update an iPhone install, use the same signing ide
 
 Choose **Eggmanland → Dark Gaia** for all three boost sections, the seven shield heads and the free-flight fight. Windows also includes `Playtest.exe` for practice starts. The stage clock carries into Titan combat. Your final time determines the rank.
 
-**Titan.3** adds eight Japanese voice clips. Before entering the stage, set **Options → System → Voice Language → Japanese**. Sonic has two takes each for punches, kicks, damage and Triangle. The text language stays independent. Choose **English** to hear the original Titan clips.
+**Titan.4 for iOS** addresses a Metal crash when Sonic attacks during the Titan fight. The smear effect now samples a separate texture at default brightness. The Windows build remains at Titan.3.
+
+Both builds include eight Japanese voice clips. Before entering the stage, set **Options → System → Voice Language → Japanese**. Sonic has two takes each for punches, kicks, damage and Triangle. The text language stays independent. Choose **English** to hear the original Titan clips.
 
 | In the Titan fight | PlayStation controls |
 | --- | --- |

@@ -2,6 +2,14 @@
 
 The Windows route tests used a separate profile and scripted controller input in the game engine. The packaged executable also passed a fresh extraction and launch check. The test controls and capture hooks are absent from the release builds.
 
+## iOS shield-to-Titan update
+
+iOS runs the game on a worker thread. The previous build checked for the shield-clear request on the UIKit thread, so the request stayed pending after the last head. The updated game checks the request on the thread that owns the gameplay loop.
+
+A Windows test used the same split between the main event loop and the guest game. The previous check left the request pending. With the fix, the controller defeated all seven heads, started Titan on the next frame, reached **04:21.65, S** and returned to the Arcade selector. The original ending played once, and the Results time matched the time at the final strike.
+
+The corrected arm64 build is tracked in [the macOS build run](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/actions/runs/49568717483). A physical iPhone playthrough is still pending.
+
 ## Arcade and Dark Gaia
 
 | Check | Result |
@@ -26,7 +34,7 @@ The event uses 255 motion samples at 30 Hz and two camera shots from `M8_11_1`. 
 
 The mixed Windows output was captured at 48 kHz stereo before master volume. Both channels matched the packaged sequence by cross-correlation. The loudest sample stayed below full scale. The encoded preview placed the audio within 8 ms of the visual start. Rebuilding the two event packs from the [release inputs](Build.md#rebuild-the-ending) reproduced both shipped hashes.
 
-## Package checks
+## Original release package checks
 
 - The [arm64 iOS build](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/actions/runs/49472301981) compiled on macOS. The full unsigned IPA passed the app metadata, executable permission and bundled data checks. The 1,573 shared files matched the Windows data manifest. Signing, installation, frame rate, audio and controller behavior still need a physical iPhone check.
 - 7-Zip tested the Windows archive. A fresh extraction started with the included starter profile. Local playtest saves and settings were excluded.

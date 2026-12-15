@@ -9,8 +9,9 @@ import time
 from urllib.request import urlopen
 
 
-BASE = "https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/releases/download/v1.0.19-titan.1/"
-NAMES = {"ios": "Arcade-iOS-1.0.19-Titan.ipa", "windows": "Arcade-Windows-1.0.19-Titan.7z"}
+BASE = "https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/releases/download/"
+RELEASES = {"ios": "v1.0.19-titan.2", "windows": "v1.0.19-titan.1"}
+NAMES = {"ios": "Arcade-iOS-1.0.19-Titan.2.ipa", "windows": "Arcade-Windows-1.0.19-Titan.7z"}
 BLOCK = 4 * 1024 * 1024
 
 
@@ -21,7 +22,7 @@ def read_manifest(folder, platform, offline):
     if local.exists() or offline:
         manifest = json.loads(local.read_bytes())
     else:
-        with urlopen(BASE + filename, timeout=45) as response:
+        with urlopen(f"{BASE}{RELEASES[platform]}/{filename}", timeout=45) as response:
             manifest = json.loads(response.read(65536))
     if manifest["original_name"] != name or not manifest["parts"]:
         raise ValueError("Wrong or empty manifest")
@@ -36,7 +37,7 @@ def read_manifest(folder, platform, offline):
     return manifest
 
 
-def append_part(folder, part, output, offline):
+def append_part(folder, platform, part, output, offline):
     path = folder / part["name"]
     local = path.exists() or offline
     start = output.tell()
@@ -45,7 +46,8 @@ def append_part(folder, part, output, offline):
         output.truncate()
         digest = hashlib.sha256()
         try:
-            with (path.open("rb") if local else urlopen(BASE + part["name"], timeout=120)) as stream:
+            url = f"{BASE}{RELEASES[platform]}/{part['name']}"
+            with (path.open("rb") if local else urlopen(url, timeout=120)) as stream:
                 while chunk := stream.read(BLOCK):
                     if output.tell() + len(chunk) - start > part["size"]:
                         raise ValueError(f"Unexpected data in {path.name}")
@@ -71,7 +73,7 @@ def download(folder, platform, offline=False):
         try:
             for part in manifest["parts"]:
                 print("Checking" if offline else "Fetching", part["name"], flush=True)
-                append_part(folder, part, output, offline)
+                append_part(folder, platform, part, output, offline)
             output.seek(0)
             digest = hashlib.sha256()
             while chunk := output.read(BLOCK):

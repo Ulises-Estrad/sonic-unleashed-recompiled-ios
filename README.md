@@ -1,12 +1,12 @@
 # Sonic Unleashed · Arcade
 
-**[Get Arcade for iOS and Windows](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/releases/tag/v1.0.19-titan.1)** · [Build guide](docs/Build.md) · [What was tested](docs/Verification.md) · [Original files](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/releases/tag/recovery-v1.0.3)
+**[iOS update](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/releases/tag/v1.0.19-titan.2)** · **[Windows playtest](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/releases/tag/v1.0.19-titan.1)** · [Build guide](docs/Build.md) · [What was tested](docs/Verification.md) · [Original files](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/releases/tag/recovery-v1.0.3)
 
 Play 53 stages and boss encounters across nine countries using a controller. **Continue** opens the world map. Switch countries with L1 and R1, then move up or down to choose an act.
 
 ## Download
 
-The [download helper](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/releases/download/v1.0.19-titan.1/Get-Arcade.py) fetches the parts from GitHub, checks each one and saves one complete file beside the script. It needs Python 3.9 or newer. In the folder where you saved the helper, run the command for your platform.
+The [download helper](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/releases/download/v1.0.19-titan.2/Get-Arcade.py) fetches the parts from GitHub, checks each one and saves one complete file beside the script. It needs Python 3.9 or newer. In the folder where you saved the helper, run the command for your platform.
 
 | Platform | Windows command | Open the result |
 | --- | --- | --- |

@@ -29,4 +29,28 @@ int main()
     ArcadeMusic::chosenBank.store(CrossWorldsBank::RooftopRun);
     assert(!ArcadeMusic::BeginStage(FindStage("GoToEUBoss")));
     assert(ArcadeMusic::chosenBank.load() == CrossWorldsBank::None);
+
+    using namespace ArcadeMusic;
+    for (const auto& stage : ArcadeNative::stages)
+    {
+        BeginStage(&stage);
+        assert(!superGaia.load());
+        assert(soloGaia.load() == (stage.sequence == "GoToDarkGaia"));
+        ObserveBossArchive("#BossDarkGaia1_1Run.arl");
+        assert(soloGaia.load() && !superGaia.load());
+        assert(chosenBank.load() == CrossWorldsBank::None);
+        ObserveBossArchive("BossFinalDarkGaia.ar.03");
+        ObserveBossArchive("#BossHydra.arl");
+        assert(soloGaia.load() && superGaia.load());
+        ObserveBossArchive("BossEggBeetle.ar.00");
+        assert(soloGaia.load() && superGaia.load());
+        ObserveBossArchive("#BossEggBeetle.arl");
+        assert(!soloGaia.load() && !superGaia.load());
+    }
+    ObserveBossArchive("#BossFinalDarkGaia.ar.XX");
+    assert(!soloGaia.load() && !superGaia.load());
+    ObserveBossArchive("#BossFinalDarkGaia.arl");
+    assert(soloGaia.load() && superGaia.load());
+    BeginStage(nullptr);
+    assert(!soloGaia.load() && !superGaia.load());
 }

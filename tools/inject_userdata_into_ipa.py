@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
@@ -24,6 +25,7 @@ REQUIRED_FILES = (
 )
 MANIFEST_NAME = "BundledGameData-manifest.json"
 ZIP64_EXTRA_FIELD_ID = 0x0001
+ZIP32_SENTINEL = 0xFFFFFFFF
 BUNDLE_VERSION_RE = re.compile(r"[0-9]+(?:\.[0-9]+){0,2}")
 
 
@@ -125,23 +127,30 @@ def validate_ios_bundle(
 def validate_standard_zip(
     ipa: Path, *, require_sideloadly_metadata: bool = False
 ) -> None:
-    """Reject ZIP64 because Sideloadly reports these huge IPAs as invalid apps."""
+    """Validate the single-volume ZIP format used by the Arcade releases."""
 
-    if ipa.stat().st_size >= zipfile.ZIP64_LIMIT:
+    if ipa.stat().st_size >= ZIP32_SENTINEL:
         raise ValueError(
-            f"IPA is {ipa.stat().st_size} bytes; a Sideloadly-safe standard ZIP "
-            f"must remain below {zipfile.ZIP64_LIMIT} bytes"
+            f"IPA is {ipa.stat().st_size} bytes and a standard ZIP "
+            f"must remain below {ZIP32_SENTINEL} bytes"
         )
+    # Our archives have no comment. Inspect the real end records, since a
+    # ZIP64 central directory can be present without any ZIP64 entry extras.
+    with ipa.open("rb") as stream:
+        stream.seek(-42, 2)
+        tail = stream.read(42)
+    if tail[:4] == b"PK\x06\x07" or tail[20:24] != b"PK\x05\x06" or tail[-2:] != b"\0\0":
+        raise ValueError("Expected a standard, single-volume ZIP end record")
     with zipfile.ZipFile(ipa, "r") as archive:
         validate_ios_bundle(
             archive, require_sideloadly_metadata=require_sideloadly_metadata
         )
-        if archive.start_dir >= zipfile.ZIP64_LIMIT:
+        if archive.start_dir >= ZIP32_SENTINEL or len(archive.infolist()) >= 65535:
             raise ValueError("IPA central directory requires ZIP64")
         for info in archive.infolist():
             if ZIP64_EXTRA_FIELD_ID in extra_field_ids(info.extra):
                 raise ValueError(f"IPA contains a ZIP64 entry: {info.filename}")
-            if max(info.file_size, info.compress_size, info.header_offset) >= zipfile.ZIP64_LIMIT:
+            if max(info.file_size, info.compress_size, info.header_offset) >= ZIP32_SENTINEL:
                 raise ValueError(f"IPA entry exceeds standard-ZIP limits: {info.filename}")
 
 
@@ -175,6 +184,22 @@ def add_data_file(
     return digest.hexdigest()
 
 
+@contextmanager
+def standard_zip_offsets():
+    """Use unsigned ZIP32 offsets during this single-threaded CLI operation.
+
+    CPython normally switches to ZIP64 at 2 GiB for old signed readers.
+    The archive must still fit the standard 32-bit format. Keep allowZip64
+    disabled, restore the process default and check the actual records.
+    """
+    previous = zipfile.ZIP64_LIMIT
+    try:
+        zipfile.ZIP64_LIMIT = ZIP32_SENTINEL - 1
+        yield
+    finally:
+        zipfile.ZIP64_LIMIT = previous
+
+
 def inject(compiled_ipa: Path, data_root: Path, output_ipa: Path, compression_level: int) -> None:
     compiled_ipa = compiled_ipa.resolve()
     data_root = data_root.resolve()
@@ -193,7 +218,7 @@ def inject(compiled_ipa: Path, data_root: Path, output_ipa: Path, compression_le
     manifest: dict[str, str] = {}
     total_bytes = 0
     try:
-        with zipfile.ZipFile(compiled_ipa, "r") as source_archive:
+        with standard_zip_offsets(), zipfile.ZipFile(compiled_ipa, "r") as source_archive:
             prefix = validate_ios_bundle(source_archive)
             excluded_prefixes = (prefix + "GameData/", prefix + "_CodeSignature/")
             excluded_files = {

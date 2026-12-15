@@ -25,10 +25,11 @@ cmake --preset x64-Clang-Release -DUNLEASHED_RECOMP_DAY_STAGE_ARCADE=ON
 cmake --build out/build/x64-Clang-Release --target UnleashedRecomp
 ```
 
-Use a disposable copy of the [Windows release](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/releases/tag/v1.0.19-titan.1) for testing. Replace the executable there and retain the matching runtime libraries, `portable.txt`, `Practice` and `SoloGaia` folders. Keep a second, untouched extraction for packaging.
+Use a disposable copy of the [Windows release](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/releases/tag/v1.0.19-titan.3) for testing. Replace the executable there and retain the matching runtime libraries, `portable.txt`, `Practice` and `SoloGaia` folders. Keep a second, untouched extraction for packaging.
 
 - The [runtime catalog](../src/UnleashedRecomp/patches/arcade_native_catalog.h) extends the [52-entry data catalog](../arcade/stages.json) with Dark Gaia.
 - The [fight code](../src/UnleashedRecomp/gpu/titan.inl) loads `Studio.bin`, `Audio.bin`, `Titan.bin` and `Finale.bin` through the game data root.
+- The [voice selector](../src/UnleashedRecomp/gpu/titan_voice.h) uses the current voice setting when a cue starts. The Titan.3 audio bank contains the original 40 entries and eight Japanese takes under `ja/`, all in 48 kHz stereo. An older bank falls back to English. Test both languages and fallback with [the C++ mixer test](../tests/titan_voice_test.cpp).
 - [Rendering](../src/UnleashedRecomp/gpu/titan_shaders.inl) selects Direct3D 12, Vulkan or Metal. The source overlay carries the Direct3D headers. Assembly embeds the [SPIR-V files](../shaders) and, with `--ios` on macOS, compiles the matching Metal sources. Refresh all three variants together after changing HLSL.
 - [Performance diagnostics](../tools/performance_lab.py) remain available for device investigations. Run `python tools/performance_lab.py --help` for commands.
 

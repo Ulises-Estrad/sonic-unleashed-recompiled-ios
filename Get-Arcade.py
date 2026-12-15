@@ -10,8 +10,8 @@ from urllib.request import urlopen
 
 
 BASE = "https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/releases/download/"
-RELEASES = {"ios": "v1.0.19-titan.2", "windows": "v1.0.19-titan.1"}
-NAMES = {"ios": "Arcade-iOS-1.0.19-Titan.2.ipa", "windows": "Arcade-Windows-1.0.19-Titan.7z"}
+RELEASES = {"ios": "v1.0.19-titan.3", "windows": "v1.0.19-titan.3"}
+NAMES = {"ios": "Arcade-iOS-1.0.19-Titan.3.ipa", "windows": "Arcade-Windows-1.0.19-Titan.3.7z"}
 BLOCK = 4 * 1024 * 1024
 
 

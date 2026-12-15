@@ -39,7 +39,8 @@ fi
 cmake --preset ios-device-release \
     -DSDL2MIXER_VORBIS=VORBISFILE \
     -DUNLEASHED_RECOMP_DAY_STAGE_ARCADE=ON
-cmake --build "$BUILD_DIR" --target UnleashedRecomp -j "$JOBS"
+# Report any independent compile errors in the same run.
+cmake --build "$BUILD_DIR" --target UnleashedRecomp -j "$JOBS" -- -k 0
 
 if [[ ! -d "$APP_PATH" ]]; then
     printf 'Expected app bundle was not produced: %s\n' "$APP_PATH" >&2

@@ -1414,7 +1414,7 @@ diff --git a/UnleashedRecomp/kernel/io/file_system.cpp b/UnleashedRecomp/kernel/
 +        const bool wasSuper = ArcadeMusic::superGaia.load();
 +        ArcadeMusic::ObserveBossArchive(fileName.string());
 +        if (!wasSolo && ArcadeMusic::soloGaia.load()) LOGFN("Solo Gaia: route restored by {}",fileName.string());
-+        if (!wasSuper && ArcadeMusic::superGaia.load()) LOGFN("Super Sonic HUD active");
++        if (!wasSuper && ArcadeMusic::superGaia.load()) LOGN("Super Sonic HUD active");
 +    }
 +    if (fileName == "vs_boss_sonic_e.cpk" || fileName == "vs_boss_chip_e.cpk" ||
 +        fileName == "vs_boss_sonic_j.cpk" || fileName == "vs_boss_chip_j.cpk")
@@ -1777,12 +1777,12 @@ diff --git a/UnleashedRecomp/mod/mod_loader.cpp b/UnleashedRecomp/mod/mod_loader
 +            auto rate = xml.find("<FINAL_ROBO_DAMAGERATE>0.15</FINAL_ROBO_DAMAGERATE>");
 +            if (rate != std::string_view::npos) {
 +                memcpy(entry+offset+rate+prefix.size(), "0.00", 4);
-+                LOGFN("Solo Gaia: partner damage rate set to zero");
++                LOGN("Solo Gaia: partner damage rate set to zero");
 +                // Prevent the exposed heads from selecting the hidden state.
 +                auto flag=xml.find("<TENTACLE_HIDDEN>1</TENTACLE_HIDDEN>");
 +                if(flag!=xml.npos){
 +                    entry[offset+flag+sizeof("<TENTACLE_HIDDEN>")-1]='0';
-+                    LOGFN("Solo Gaia: tentacle hiding disabled");
++                    LOGN("Solo Gaia: tentacle hiding disabled");
 +                }
 +            }
 +        }

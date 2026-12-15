@@ -6,9 +6,9 @@ The Windows route tests used a separate profile and scripted controller input in
 
 iOS runs the game on a worker thread. The previous build checked for the shield-clear request on the UIKit thread, so the request stayed pending after the last head. The updated game checks the request on the thread that owns the gameplay loop.
 
-A Windows test used the same split between the main event loop and the guest game. The previous check left the request pending. With the fix, the controller defeated all seven heads, started Titan on the next frame, reached **04:21.65, S** and returned to the Arcade selector. The original ending played once, and the Results time matched the time at the final strike.
+A Windows test used the same split between the main event loop and the guest game. With the previous check, the normal seven-head clear left the request pending. With the fix, the controller defeated all seven heads, started Titan on the next frame, reached **04:21.65, S** and returned to the Arcade selector. The original ending played once, and the Results time matched the time at the final strike.
 
-The corrected arm64 build is tracked in [the macOS build run](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/actions/runs/49568717483). A physical iPhone playthrough is still pending.
+The corrected [arm64 build](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/actions/runs/49583679014) passed packaging and integrity checks. The 2.28 GB IPA contains the same 1,573 verified game data files. Its SHA-256 is `ca526a0e51e7c162a3f5412c17e05f960afba0bdbeb2d1af97e0dd3974f01d90`. A physical iPhone playthrough is still pending.
 
 ## Arcade and Dark Gaia
 

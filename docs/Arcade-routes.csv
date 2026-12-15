@@ -1,0 +1,54 @@
+Country,Menu entry,Loaded sequence,Returned to
+Apotos,Act 1,GoToMykonosTutorial,Apotos
+Apotos,Act 2,GoToMykonosAction,Apotos
+Apotos,Act 3,PlayMykonosActionSub01,Apotos
+Apotos,Act 4,PlayMykonosActionSub02,Apotos
+Apotos,Act 5,GoToMykonosActionAct5,Apotos
+Apotos,Act 1 (Hard),PlayMykonosActionSub04,Apotos
+Apotos,Act 2 (Hard),PlayMykonosActionSub05,Apotos
+Mazuri,Act 1,GoToAfricaAction,Mazuri
+Mazuri,Act 2,PlayAfricaActionSub01,Mazuri
+Mazuri,Act 3,PlayAfricaActionSub03,Mazuri
+Mazuri,Act 4,PlayAfricaActionSub02,Mazuri
+Mazuri,Act 5,PlayAfricaActionSub04,Mazuri
+Mazuri,Act 1 (Hard),PlayAfricaActionSub05,Mazuri
+Mazuri,Act 3 (Hard),PlayAfricaActionSub06,Mazuri
+Mazuri,Egg Beetle,GoToAfricaBoss,Mazuri
+Spagonia,Act 1,GoToEUAction,Spagonia
+Spagonia,Act 2,PlayEUActionSub01,Spagonia
+Spagonia,Act 3,PlayEUActionSub02,Spagonia
+Spagonia,Act 4,PlayEUActionSub03,Spagonia
+Spagonia,Act 5,PlayEUActionSub04,Spagonia
+Spagonia,Act 1 (Hard),PlayEUActionSub05,Spagonia
+Spagonia,Act 2 (Hard),PlayEUActionSub06,Spagonia
+Spagonia,Egg Devil Ray,GoToEUBoss,Spagonia
+Chun-nan,Act 1,GoToChinaAction,Chun-nan
+Chun-nan,Act 2,PlayChinaActionSub03,Chun-nan
+Chun-nan,Act 3,PlayChinaActionSub04,Chun-nan
+Chun-nan,Act 4,PlayChinaActionSub01,Chun-nan
+Chun-nan,Act 5,PlayChinaActionSub02,Chun-nan
+Chun-nan,Act 1 (Hard),PlayChinaActionSub05,Chun-nan
+Chun-nan,Act 2 (Hard),PlayChinaActionSub06,Chun-nan
+Adabat,Act 1,GoToBeachAction,Adabat
+Adabat,Act 2,PlayBeachActionSub02,Adabat
+Adabat,Act 3,PlayBeachActionSub04,Adabat
+Adabat,Act 4,PlayBeachActionSub01,Adabat
+Adabat,Act 5,PlayBeachActionSub03,Adabat
+Adabat,Act 1 (Hard),PlayBeachActionSub05,Adabat
+Adabat,Egg Lancer,GoToBeachBoss,Adabat
+Holoska,Act 1,GoToSnowAction,Holoska
+Holoska,Act 2,PlaySnowActionSub01,Holoska
+Holoska,Act 3,PlaySnowActionSub02,Holoska
+Holoska,Act 4,PlaySnowActionSub03,Holoska
+Holoska,Act 1 (Hard),PlaySnowActionSub04,Holoska
+Holoska,Act 2 (Hard),PlaySnowActionSub05,Holoska
+Shamar,Act 1,GoToPetraAction,Shamar
+Shamar,Act 2,PlayPetraActionSub03,Shamar
+Shamar,Act 3,PlayPetraActionSub02,Shamar
+Shamar,Act 1 (Hard),PlayPetraActionSub04,Shamar
+Empire City,Act 1,GoToNYAction,Empire City
+Empire City,Act 2,PlayNYActionSub01,Empire City
+Empire City,Act 3,PlayNYActionSub02,Empire City
+Empire City,Act 1 (Hard),PlayNYActionSub03,Empire City
+Eggmanland,Act 1,GoToEggManLandAction,Eggmanland
+Eggmanland,Dark Gaia,GoToDarkGaia,Eggmanland

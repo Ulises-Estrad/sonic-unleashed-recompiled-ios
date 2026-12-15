@@ -1,0 +1,38 @@
+# Verification for Arcade 1.0.19 Titan
+
+The Windows route tests used a separate profile and scripted controller input in the game engine. The packaged executable also passed a fresh extraction and launch check. The test controls and capture hooks are absent from the release builds.
+
+## Arcade and Dark Gaia
+
+| Check | Result |
+| --- | --- |
+| Country selector | Launched all 53 choices across nine countries in one process. Checked the stage identifier, pause menu, exit confirmation and return to the same country for each choice. See the [route log](Arcade-routes.csv). |
+| Re-entry | Loaded Eggmanland Act 1 and then Dark Gaia. Verified the solo state, both edited voice banks and the hidden partner model. Other bosses started with their usual state. |
+| Boost sections | Confirmed Quit returns to the selector from all three sections. Confirmed Restart returns to section two when started there. |
+| Checkpoints | Exercised pause, cancellation, restart confirmation, death and retry in the Titan fight. |
+| Shield through Results | Cleared the seven heads, entered combat, reduced 9,600 HP to zero with the finisher and observed one ending event. The time passed to Results matched the frozen stage clock at 253.8887 seconds. The displayed result was **04:13.88, S**. |
+| Practice | A separate Titan start reached Results at 93.3947 seconds. |
+| Input and effects | Exercised 676 buffered combo input pairs, the nine-hit threshold and 15-frame parry. Compared 612 trail samples against the motion data. |
+
+The first Holoska Act 4 attempt stopped on the Act 3 row after a missed menu input. The stage matched that selection. After the test controller checked the highlighted row before confirming, Act 4 opened and returned correctly.
+
+The world map run cleared boost sections one and two in sequence, including their randomized button prompts, and entered section three. The third approach was tested through the ramp and barriers, including damage and timeout retries. The shield-to-Results check above started at the shield checkpoint. The scripted controller reached the broken ramps but did not clear section three within the time limit. The stage sequence still lists the shield after a successful clear. That handoff needs a live controller check.
+
+## Cinematic and audio
+
+The event uses 255 motion samples at 30 Hz and two camera shots from `M8_11_1`. The rebuilt trail uses the original effect textures. Seven cues from `ev_m8_11_1.csb` start on event frames 0, 1, 27, 29, 33, 134 and 137. The ambience and flight loops use crossfades.
+
+The mixed Windows output was captured at 48 kHz stereo before master volume. Both channels matched the packaged sequence by cross-correlation. The loudest sample stayed below full scale. The encoded preview placed the audio within 8 ms of the visual start. Rebuilding the two event packs from the [release inputs](Build.md#rebuild-the-ending) reproduced both shipped hashes.
+
+## Package checks
+
+- The [arm64 iOS build](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/actions/runs/49472301981) compiled on macOS. The full unsigned IPA passed the app metadata, executable permission and bundled data checks. The 1,573 shared files matched the Windows data manifest. Signing, installation, frame rate, audio and controller behavior still need a physical iPhone check.
+- 7-Zip tested the Windows archive. A fresh extraction started with the included starter profile. Local playtest saves and settings were excluded.
+- The download helper reconstructed both full files from their six parts. Each result matched the original SHA-256. All 11 automated tests passed, including rejection of a damaged part and protection of a previously downloaded file.
+
+| Complete file | SHA-256 |
+| --- | --- |
+| `Arcade-iOS-1.0.19-Titan.ipa` | `205fb1105eaca9263a103c781fe421972521930f5e128eb58474e183cd8c9ef7` |
+| `Arcade-Windows-1.0.19-Titan.7z` | `f968d177e1ad886e9c58c1d66f39492cbd0d1986fbfe0eb31c92b8a774b00e40` |
+
+[Installation and controls](../README.md) · [Build guide](Build.md)

@@ -16,7 +16,9 @@ The Windows route tests used a separate profile and scripted controller input in
 
 The first Holoska Act 4 attempt stopped on the Act 3 row after a missed menu input. The stage matched that selection. After the test controller checked the highlighted row before confirming, Act 4 opened and returned correctly.
 
-The world map run cleared boost sections one and two in sequence, including their randomized button prompts, and entered section three. The third approach was tested through the ramp and barriers, including damage and timeout retries. The shield-to-Results check above started at the shield checkpoint. The scripted controller reached the broken ramps but did not clear section three within the time limit. The stage sequence still lists the shield after a successful clear. That handoff needs a live controller check.
+The world map run cleared the first two boost sections in sequence, including their three-button prompts. It reached the broken ramps in the third section. Damage and timeout retries worked. The scripted controller did not complete the third section from its normal start within the time limit.
+
+Two additional Windows runs isolated the transition into the shield. A disposable copy started Sonic just before the middle launch pad in section three. Only the starting position in `Stage.stg.xml` changed. The normal countdown, controller prompts and course transition remained active. Both runs accepted R1 → Circle → Cross, played the launch and entered the Super Sonic scene. The game loaded both solo voice banks and hid the partner model. The second run also confirmed live flight with the timer and both health bars. The shield-to-Results run in the table started at the shield checkpoint. A continuous run from the map through Results remains unverified.
 
 ## Cinematic and audio
 

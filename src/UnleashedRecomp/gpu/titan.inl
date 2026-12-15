@@ -2,6 +2,7 @@
 #include <DirectXMath.h>
 #include <patches/camera_patches.h>
 #include <patches/arcade_music.h>
+#include <user/paths.h>
 extern bool TitanOnResults();
 #include "titan_mix.h"
 #include <fstream>

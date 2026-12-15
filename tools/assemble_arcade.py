@@ -1,10 +1,8 @@
 """Assemble a fresh development tree. Leave release data and recovery sources separate."""
 import argparse
-import hashlib
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "5d5adbc7e6953990be3184e8614787d93940b713"
@@ -19,7 +17,6 @@ def add_shader_headers(gpu, ios):
     folder = ROOT / "shaders"
     for path in sorted(folder.glob("*.spv")):
         stem = path.stem
-        variants = {"vk": path}
         if ios:
             import tempfile
             with tempfile.TemporaryDirectory() as td:
@@ -47,8 +44,9 @@ def install(tree, ios):
     rev = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tree, text=True).strip()
     if rev != BASE:
         raise ValueError(f"Expected {BASE}, got {rev}")
-    if subprocess.check_output(["git", "status", "--porcelain", "--ignore-submodules=none"], cwd=tree):
-        raise ValueError("Use a clean checkout to preserve local edits.")
+    changes = subprocess.check_output(["git", "status", "--porcelain", "--ignore-submodules=none"], cwd=tree, text=True)
+    if changes:
+        raise ValueError(f"Use a clean checkout to preserve local edits.\n{changes}")
     for folder, patch in [(".", "arcade"), ("thirdparty/plume", "plume"),
                           ("tools/XenosRecomp", "XenosRecomp")]:
         if (ROOT / "patches" / (patch + ".patch")).exists():

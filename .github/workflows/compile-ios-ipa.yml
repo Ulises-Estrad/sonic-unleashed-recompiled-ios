@@ -53,10 +53,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git clone --recurse-submodules --branch ios "$SOURCE_REPOSITORY" "$RUNNER_TEMP/UnleashedRecomp"
+          git init -q "$RUNNER_TEMP/UnleashedRecomp"
           cd "$RUNNER_TEMP/UnleashedRecomp"
-          git checkout "$SOURCE_COMMIT"
-          git submodule update --init --recursive
+          git remote add origin "$SOURCE_REPOSITORY"
+          git fetch --depth=1 origin "$SOURCE_COMMIT"
+          git checkout --detach FETCH_HEAD
+          git submodule update --init --recursive --depth=1 --jobs=6
           python3 "$GITHUB_WORKSPACE/tools/assemble_arcade.py" "$RUNNER_TEMP/UnleashedRecomp" --ios
           chmod +x ./tools/package_ios_ipa.sh
 

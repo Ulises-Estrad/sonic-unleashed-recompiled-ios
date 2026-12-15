@@ -2,7 +2,25 @@
 
 The Windows route tests used a separate profile and scripted controller input in the game engine. The packaged executable also passed a fresh extraction and launch check. The test controls and capture hooks are absent from the release builds.
 
-## iOS shield-to-Titan update
+## Titan.3 voice update
+
+The Windows tests used separate profiles with the text and voice languages set independently. In both runs Sonic took damage twice, completed the fight with Triangle, played the ending once and returned from Results to Arcade.
+
+| Voice language | Text | Start | Audio verified |
+| --- | --- | --- | --- |
+| Japanese | English | Seven shield heads, with the event and gameplay threads separated as on iOS | All eight Japanese clips |
+| English | Japanese | Titan practice | All eight original English clips |
+
+The tests logged each voice cue and recorded the game mix before the master volume control. For each of the eight cues, the waveform in the recording matched the selected language more closely than the other language. The original 40 entries in `Audio.bin` remain byte-identical. The eight additional 48 kHz stereo clips match the approved cuts. The native test also covers switching languages without reloading, missing or empty Japanese clips and shared effects.
+
+The [arm64 iOS build](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/actions/runs/49599167159) passed its native checks. All 1,573 shared files in the full IPA match the [content manifest](../arcade/content.sha256). The Windows archive passed 7-Zip verification and a clean extraction and launch check. The helper reconstructed both files from six parts apiece. Installation and audio on physical iPhone hardware still need confirmation.
+
+| Full download | SHA-256 |
+| --- | --- |
+| `Arcade-Windows-1.0.19-Titan.3.7z` | `25476d477f6751babcc32536e9242ee150c6b7db23ac7a4fcb0810e496543f95` |
+| `Arcade-iOS-1.0.19-Titan.3.ipa` | `57d35d8004649fd5e84c53df2d116590dada9300232c7311fcd27e6a5faddf7f` |
+
+## Titan.2 iOS shield-to-Titan update
 
 iOS runs the game on a worker thread. The previous build checked for the shield-clear request on the UIKit thread, so the request stayed pending after the last head. The updated game checks the request on the thread that owns the gameplay loop.
 

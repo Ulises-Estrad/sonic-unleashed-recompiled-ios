@@ -1,0 +1,21 @@
+diff --git a/SWA/HUD/Sonic/HudSonicStage.h b/SWA/HUD/Sonic/HudSonicStage.h
+index 59e2d07..b9dfd5e 100644
+--- a/SWA/HUD/Sonic/HudSonicStage.h
++++ b/SWA/HUD/Sonic/HudSonicStage.h
+@@ -12,11 +12,15 @@ namespace SWA
+         Chao::CSD::RCPtr<Chao::CSD::CScene> m_rcSpeedGauge;
+         Chao::CSD::RCPtr<Chao::CSD::CScene> m_rcRingEnergyGauge;
+         Chao::CSD::RCPtr<Chao::CSD::CScene> m_rcGaugeFrame;
+-        SWA_INSERT_PADDING(0x28);
++        Chao::CSD::RCPtr<Chao::CSD::CScene> m_rcExpCount;
++        SWA_INSERT_PADDING(0x20);
+         Chao::CSD::RCPtr<Chao::CSD::CNode> m_rcScoreCount;
+         Chao::CSD::RCPtr<Chao::CSD::CNode> m_rcTimeCount;
+         Chao::CSD::RCPtr<Chao::CSD::CNode> m_rcTimeCount2;
+         Chao::CSD::RCPtr<Chao::CSD::CNode> m_rcTimeCount3;
+         Chao::CSD::RCPtr<Chao::CSD::CNode> m_rcPlayerCount;
+     };
++
++    SWA_ASSERT_OFFSETOF(CHudSonicStage, m_rcExpCount, 0x100);
++    SWA_ASSERT_OFFSETOF(CHudSonicStage, m_rcPlayerCount, 0x148);
+ }

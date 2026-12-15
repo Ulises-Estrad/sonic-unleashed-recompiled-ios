@@ -4,7 +4,7 @@ Develop and test the fight on Windows first. The iOS workflow uses the same Arca
 
 ## Prepare a development tree
 
-Use Python 3.10 or newer. From this repository, check out the pinned upstream port into a new directory. Fetch its submodules **after** selecting the commit. The assembly script checks for local edits, applies the patches to the engine, Plume and XenosRecomp, then installs the source overlay and shader headers.
+Use Python 3.10 or newer. From this repository, check out the pinned upstream port into a new directory. Fetch its submodules **after** selecting the commit. The assembly script checks for local edits, applies the patches to the engine, SWA, Plume and XenosRecomp, then installs the source overlay and shader headers.
 
 ```sh
 git clone --no-checkout https://github.com/Markos-Th09/UnleashedRecomp.git ../ArcadeEngine

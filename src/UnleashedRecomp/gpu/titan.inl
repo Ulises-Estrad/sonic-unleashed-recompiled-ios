@@ -1013,7 +1013,7 @@ static std::atomic<bool> retryRequested{false};
 static std::atomic<bool> sharedGauge{false};
 static atomic<bool> blockPause{false};
 static atomic<bool> finishing{false};
-static atomic<ULONGLONG> resultFadeStart{0};
+static atomic<std::uint64_t> resultFadeStart{0};
 static void hud(View &g, Battle &b)
 {
     if(b.win>=EventStart && g.hasEnding)
@@ -1276,7 +1276,7 @@ bool Bind(unsigned count, const uint8_t *vertices, unsigned stride, unsigned ver
             pixelViewChanged = true;
         }
     };
-    static ULONGLONG waitingUntil = 0;
+    static std::uint64_t waitingUntil = 0;
     if (!ranking)
         waitingUntil = 0;
     if (ranking)

@@ -47,14 +47,16 @@ def install(tree, ios):
     changes = subprocess.check_output(["git", "status", "--porcelain", "--ignore-submodules=none"], cwd=tree, text=True)
     if changes:
         raise ValueError(f"Use a clean checkout to preserve local edits.\n{changes}")
-    for folder, patch in [(".", "arcade"), ("thirdparty/plume", "plume"),
-                          ("tools/XenosRecomp", "XenosRecomp")]:
-        if (ROOT / "patches" / (patch + ".patch")).exists():
-            run("git", "apply", "--check", ROOT / "patches" / (patch + ".patch"), cwd=tree/folder)
-    for folder, patch in [(".", "arcade"), ("thirdparty/plume", "plume"),
-                          ("tools/XenosRecomp", "XenosRecomp")]:
-        if (ROOT / "patches" / (patch + ".patch")).exists():
-            run("git", "apply", ROOT / "patches" / (patch + ".patch"), cwd=tree/folder)
+    patches = [
+        (".", "arcade"),
+        ("UnleashedRecomp/api", "SWA"),
+        ("thirdparty/plume", "plume"),
+        ("tools/XenosRecomp", "XenosRecomp"),
+    ]
+    # Check every pinned repository before touching any of them.
+    for flags in (["--check"], []):
+        for folder, patch in patches:
+            run("git", "apply", *flags, ROOT / "patches" / (patch + ".patch"), cwd=tree/folder)
     shutil.copytree(ROOT / "src", tree, dirs_exist_ok=True)
     for name in ("skipair.py", "route.py"):
         shutil.copy2(ROOT / "tools" / name, tree / "UnleashedRecompLib" / name)

@@ -18,13 +18,13 @@ def prepare(g:Path,dest:Path,tmp:Path,dxc:str,cross:str):
    s=re.sub(r'template<typename T>.*?(?=struct type_frame)', '',s,flags=re.S)
    s=re.sub(r'struct spvDescriptorSetBuffer[034]\n\{.*?\};\n','',s,flags=re.S)
    s=s.replace('using namespace metal;', '''using namespace metal;
-struct Addresses { ulong vertex; ulong pixel; ulong shared; };
+struct Addresses { ulong vertexAddress; ulong pixelAddress; ulong sharedAddress; };
 struct TextureSlot { texture2d<float> tex; };
 struct SamplerSlot { sampler samp; };''')
    s=s.replace('constant spvDescriptorSetBuffer4& spvDescriptorSet4 [[buffer(4)]]','constant Addresses& addresses [[buffer(8)]]')
    s=s.replace('const device spvDescriptorSetBuffer0& spvDescriptorSet0','constant TextureSlot* textures').replace('const device spvDescriptorSetBuffer3& spvDescriptorSet3','constant SamplerSlot* samplers')
    s=re.sub(r'^ +spvDescriptorArray.*?;\n','',s,flags=re.M)
-   s=re.sub(r'\(\*spvDescriptorSet4\.(frame|Pose)\)',lambda m:'(*reinterpret_cast<const device type_'+m[1]+'*>(addresses.vertex))',s)
+   s=re.sub(r'\(\*spvDescriptorSet4\.(frame|Pose)\)',lambda m:'(*reinterpret_cast<const device type_'+m[1]+'*>(addresses.vertexAddress))',s)
    s=re.sub(r'(?<!\w)tex\[([^]]+)\]',r'textures[\1].tex',s)
    s=s.replace('samp[0]','samplers[0].samp')
    assert 'spvDescriptor' not in s and '[[buffer(4)]]' not in s

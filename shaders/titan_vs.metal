@@ -3,7 +3,7 @@
 #include <simd/simd.h>
 
 using namespace metal;
-struct Addresses { ulong vertex; ulong pixel; ulong shared; };
+struct Addresses { ulong vertexAddress; ulong pixelAddress; ulong sharedAddress; };
 struct TextureSlot { texture2d<float> tex; };
 struct SamplerSlot { sampler samp; };
 
@@ -39,17 +39,17 @@ struct vs_in
 vertex vs_out vs(vs_in in [[stage_in]], constant Addresses& addresses [[buffer(8)]])
 {
     vs_out out = {};
-    float4 _102 = (*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj * float4(in.in_var_POSITION, 1.0);
-    float4 _112 = (*reinterpret_cast<const device type_frame*>(addresses.vertex)).VP * _102;
+    float4 _102 = (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj * float4(in.in_var_POSITION, 1.0);
+    float4 _112 = (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).VP * _102;
     float4 _150;
     float2 _151;
-    if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x == 19.0)
+    if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x == 19.0)
     {
-        float4 _119 = (*reinterpret_cast<const device type_frame*>(addresses.vertex)).VP * float4(in.in_var_NORMAL, 1.0);
+        float4 _119 = (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).VP * float4(in.in_var_NORMAL, 1.0);
         float2 _120 = _112.xy;
         float _121 = _112.w;
-        float2 _137 = (((_120 / float2(precise::max(_121, 0.001000000047497451305389404296875))) - (_119.xy / float2(precise::max(_119.w, 0.001000000047497451305389404296875)))) * float2((*reinterpret_cast<const device type_frame*>(addresses.vertex)).shotCurve.x, -1.0)) * (*reinterpret_cast<const device type_frame*>(addresses.vertex)).shotCurve.y;
-        float2 _148 = (_120 * (*reinterpret_cast<const device type_frame*>(addresses.vertex)).shotTex.xy) + ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).shotTex.zw * _121);
+        float2 _137 = (((_120 / float2(precise::max(_121, 0.001000000047497451305389404296875))) - (_119.xy / float2(precise::max(_119.w, 0.001000000047497451305389404296875)))) * float2((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).shotCurve.x, -1.0)) * (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).shotCurve.y;
+        float2 _148 = (_120 * (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).shotTex.xy) + ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).shotTex.zw * _121);
         _150 = float4(_148.x, _148.y, _112.z, _112.w);
         _151 = _137 / float2(precise::max(1.0, length(_137)));
     }
@@ -59,7 +59,7 @@ vertex vs_out vs(vs_in in [[stage_in]], constant Addresses& addresses [[buffer(8
         _151 = in.in_var_TEXCOORD;
     }
     float4 _156;
-    if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x == 20.0)
+    if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x == 20.0)
     {
         _156 = float4(in.in_var_POSITION.xy, 0.0, 1.0);
     }
@@ -69,10 +69,10 @@ vertex vs_out vs(vs_in in [[stage_in]], constant Addresses& addresses [[buffer(8
     }
     float4 _174;
     float3 _175;
-    if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x == 8.0)
+    if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x == 8.0)
     {
         _174 = float4(in.in_var_POSITION.xy, 0.0, 1.0);
-        _175 = (((*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj[0u].xyz * in.in_var_POSITION.x) + ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj[1u].xyz * in.in_var_POSITION.y)) + (*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj[2u].xyz;
+        _175 = (((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj[0u].xyz * in.in_var_POSITION.x) + ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj[1u].xyz * in.in_var_POSITION.y)) + (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj[2u].xyz;
     }
     else
     {
@@ -80,9 +80,9 @@ vertex vs_out vs(vs_in in [[stage_in]], constant Addresses& addresses [[buffer(8
         _175 = _102.xyz;
     }
     bool _180;
-    if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x >= 9.0)
+    if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x >= 9.0)
     {
-        _180 = (*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x <= 11.0;
+        _180 = (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x <= 11.0;
     }
     else
     {
@@ -93,37 +93,37 @@ vertex vs_out vs(vs_in in [[stage_in]], constant Addresses& addresses [[buffer(8
     float3 _293;
     if (_180)
     {
-        float _196 = dot((*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj[3u].xyz - (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.xyz, (*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj[0u].xyz);
-        float3 _203 = ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj[0u].xyz * ((_196 * 0.3400000035762786865234375) + (sin(_196 * 2.5) * 1.7000000476837158203125))) + float3(0.0, 4.19999980926513671875, 0.0);
-        float3 _207 = ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj[3u].xyz - ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj[2u].xyz * 4.099999904632568359375)) + (_203 * 0.64999997615814208984375);
-        float3 _212 = (mix((*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj[3u].xyz, (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.xyz, float3(0.519999980926513671875)) - (_203 * 0.7400000095367431640625)) - ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj[2u].xyz * 5.30000019073486328125);
+        float _196 = dot((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj[3u].xyz - (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.xyz, (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj[0u].xyz);
+        float3 _203 = ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj[0u].xyz * ((_196 * 0.3400000035762786865234375) + (sin(_196 * 2.5) * 1.7000000476837158203125))) + float3(0.0, 4.19999980926513671875, 0.0);
+        float3 _207 = ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj[3u].xyz - ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj[2u].xyz * 4.099999904632568359375)) + (_203 * 0.64999997615814208984375);
+        float3 _212 = (mix((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj[3u].xyz, (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.xyz, float3(0.519999980926513671875)) - (_203 * 0.7400000095367431640625)) - ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj[2u].xyz * 5.30000019073486328125);
         float _214 = fast::clamp(in.in_var_POSITION.y * (-0.001000000047497451305389404296875), 0.0, 1.0);
         float _215 = 1.0 - _214;
         float _219 = 3.0 * _215;
-        float3 _244 = fast::normalize((((((*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj[3u].xyz - _207) * _215) * _215) + ((((_207 - _212) * 2.0) * _215) * _214)) + (((_212 - (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.xyz) * _214) * _214));
-        float3 _250 = fast::normalize(cross((*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj[1u].xyz, _244) + float3(9.9999997473787516355514526367188e-06));
+        float3 _244 = fast::normalize((((((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj[3u].xyz - _207) * _215) * _215) + ((((_207 - _212) * 2.0) * _215) * _214)) + (((_212 - (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.xyz) * _214) * _214));
+        float3 _250 = fast::normalize(cross((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj[1u].xyz, _244) + float3(9.9999997473787516355514526367188e-06));
         float3 _251 = cross(_244, _250);
-        float _263 = ((dot(in.in_var_BLENDWEIGHT, float4(in.in_var_BLENDINDICES == float4(2.0))) - dot(in.in_var_BLENDWEIGHT, float4(in.in_var_BLENDINDICES == float4(3.0)))) * fast::clamp((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.z, 0.0, 1.0)) * 0.300000011920928955078125;
+        float _263 = ((dot(in.in_var_BLENDWEIGHT, float4(in.in_var_BLENDINDICES == float4(2.0))) - dot(in.in_var_BLENDWEIGHT, float4(in.in_var_BLENDINDICES == float4(3.0)))) * fast::clamp((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.z, 0.0, 1.0)) * 0.300000011920928955078125;
         float _264 = cos(_263);
         float _266 = sin(_263);
-        float3 _280 = (((((*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj[3u].xyz * ((_215 * _215) * _215)) + (_207 * ((_219 * _215) * _214))) + (_212 * ((_219 * _214) * _214))) + ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.xyz * ((_214 * _214) * _214))) + ((((_250 * in.in_var_POSITION.x) + (_244 * (((in.in_var_POSITION.y * _264) + (in.in_var_POSITION.z * _266)) + (1000.0 * _214)))) - (_251 * ((in.in_var_POSITION.z * _264) - (in.in_var_POSITION.y * _266)))) * 0.0489999987185001373291015625);
-        _291 = (*reinterpret_cast<const device type_frame*>(addresses.vertex)).VP * float4(_280, 1.0);
+        float3 _280 = (((((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj[3u].xyz * ((_215 * _215) * _215)) + (_207 * ((_219 * _215) * _214))) + (_212 * ((_219 * _214) * _214))) + ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.xyz * ((_214 * _214) * _214))) + ((((_250 * in.in_var_POSITION.x) + (_244 * (((in.in_var_POSITION.y * _264) + (in.in_var_POSITION.z * _266)) + (1000.0 * _214)))) - (_251 * ((in.in_var_POSITION.z * _264) - (in.in_var_POSITION.y * _266)))) * 0.0489999987185001373291015625);
+        _291 = (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).VP * float4(_280, 1.0);
         _292 = ((_250 * in.in_var_NORMAL.x) + (_244 * in.in_var_NORMAL.y)) - (_251 * in.in_var_NORMAL.z);
         _293 = _280;
     }
     else
     {
         _291 = _174;
-        _292 = ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj * float4(in.in_var_NORMAL, 0.0)).xyz;
+        _292 = ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj * float4(in.in_var_NORMAL, 0.0)).xyz;
         _293 = _175;
     }
     float4 _310;
     float3 _311;
-    if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x == 14.0)
+    if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x == 14.0)
     {
         float _298 = fast::clamp(in.in_var_POSITION.z * (-0.02814930118620395660400390625), 0.0, 1.0);
-        float3 _304 = _293 + (((*reinterpret_cast<const device type_frame*>(addresses.vertex)).shotCurve.xyz * _298) * _298);
-        _310 = (*reinterpret_cast<const device type_frame*>(addresses.vertex)).VP * float4(_304, 1.0);
+        float3 _304 = _293 + (((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).shotCurve.xyz * _298) * _298);
+        _310 = (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).VP * float4(_304, 1.0);
         _311 = _304;
     }
     else
@@ -132,9 +132,9 @@ vertex vs_out vs(vs_in in [[stage_in]], constant Addresses& addresses [[buffer(8
         _311 = _293;
     }
     float2 _335;
-    if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x == 15.0)
+    if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x == 15.0)
     {
-        float _324 = fmod((in.in_var_BLENDINDICES.x + (4.0 * in.in_var_BLENDINDICES.y)) + floor((*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.x * 0.5), 16.0);
+        float _324 = fmod((in.in_var_BLENDINDICES.x + (4.0 * in.in_var_BLENDINDICES.y)) + floor((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.x * 0.5), 16.0);
         _335 = (fast::clamp((in.in_var_TEXCOORD * 4.0) - in.in_var_BLENDINDICES.xy, float2(0.014999999664723873138427734375), float2(0.98500001430511474609375)) + float2(fmod(_324, 4.0), floor(_324 * 0.25))) * 0.25;
     }
     else

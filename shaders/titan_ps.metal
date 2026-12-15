@@ -5,7 +5,7 @@
 #include <simd/simd.h>
 
 using namespace metal;
-struct Addresses { ulong vertex; ulong pixel; ulong shared; };
+struct Addresses { ulong vertexAddress; ulong pixelAddress; ulong sharedAddress; };
 struct TextureSlot { texture2d<float> tex; };
 struct SamplerSlot { sampler samp; };
 
@@ -47,24 +47,24 @@ fragment ps_out ps(ps_in in [[stage_in]], constant TextureSlot* textures [[buffe
     float4 _1867;
     do
     {
-        if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x == 12.0)
+        if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x == 12.0)
         {
             _1866 = gl_FragCoord.z;
             _1867 = float4(0.0);
             break;
         }
-        if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x == 19.0)
+        if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x == 19.0)
         {
             _1866 = gl_FragCoord.z;
             _1867 = float4((in.in_var_TEXCOORD * 0.5) + float2(0.5), fast::clamp((1.0 - gl_FragCoord.z) * 24.0, 0.0, 1.0), 1.0);
             break;
         }
-        if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x == 20.0)
+        if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x == 20.0)
         {
-            float2 _379 = in.in_var_TEXCOORD * (*reinterpret_cast<const device type_frame*>(addresses.vertex)).shotTex.xy;
-            uint _383 = uint((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.w);
-            uint _387 = uint((*reinterpret_cast<const device type_frame*>(addresses.vertex)).shotCurve.x);
-            float2 _394 = (_379 - (*reinterpret_cast<const device type_frame*>(addresses.vertex)).shotCurve.zw) / float2((*reinterpret_cast<const device type_frame*>(addresses.vertex)).shotCurve.y);
+            float2 _379 = in.in_var_TEXCOORD * (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).shotTex.xy;
+            uint _383 = uint((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.w);
+            uint _387 = uint((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).shotCurve.x);
+            float2 _394 = (_379 - (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).shotCurve.zw) / float2((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).shotCurve.y);
             float4 _403 = textures[_383].tex.read(uint2(int3(int(_379.x), int(_379.y), 0).xy), 0);
             float2 _406 = (_403.xy * 2.0) - float2(1.0);
             float _408 = _403.w;
@@ -122,7 +122,7 @@ fragment ps_out ps(ps_in in [[stage_in]], constant TextureSlot* textures [[buffe
                     {
                         float _461 = 0.070000000298023223876953125 + (0.236000001430511474609375 * float(_450));
                         float _462 = _461 * 0.217999994754791259765625;
-                        float2 _467 = fast::clamp(_379 + ((_446 * _462) * (*reinterpret_cast<const device type_frame*>(addresses.vertex)).shotCurve.y), float2(0.0), (*reinterpret_cast<const device type_frame*>(addresses.vertex)).shotTex.xy - float2(1.0));
+                        float2 _467 = fast::clamp(_379 + ((_446 * _462) * (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).shotCurve.y), float2(0.0), (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).shotTex.xy - float2(1.0));
                         float4 _474 = textures[_383].tex.read(uint2(int3(int(_467.x), int(_467.y), 0).xy), 0);
                         float2 _477 = (_474.xy * 2.0) - float2(1.0);
                         float _480 = dot(_477, _446) * _474.w;
@@ -176,7 +176,7 @@ fragment ps_out ps(ps_in in [[stage_in]], constant TextureSlot* textures [[buffe
             float2 _519 = fast::normalize(_505);
             float _524 = dot(_394, float2(_519.y, -_519.x));
             float _531 = fract(sin((floor(_524 * 96.0) * 72.91899871826171875) + 3.099999904632568359375) * 3971.462890625);
-            float2 _543 = ((_505 * (*reinterpret_cast<const device type_frame*>(addresses.vertex)).shotCurve.y) * 0.217999994754791259765625) * (0.75 + (0.4199999868869781494140625 * _531));
+            float2 _543 = ((_505 * (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).shotCurve.y) * 0.217999994754791259765625) * (0.75 + (0.4199999868869781494140625 * _531));
             float3 _545;
             float _548;
             _545 = float3(0.0);
@@ -184,7 +184,7 @@ fragment ps_out ps(ps_in in [[stage_in]], constant TextureSlot* textures [[buffe
             for (int _550 = 0; _550 < 16; )
             {
                 float _555 = float(_550) + 0.5;
-                float2 _562 = fast::clamp(_379 + (_543 * ((_555 * 0.0625) - 0.100000001490116119384765625)), float2(0.5), (*reinterpret_cast<const device type_frame*>(addresses.vertex)).shotTex.xy - float2(0.5)) * (*reinterpret_cast<const device type_frame*>(addresses.vertex)).shotTex.zw;
+                float2 _562 = fast::clamp(_379 + (_543 * ((_555 * 0.0625) - 0.100000001490116119384765625)), float2(0.5), (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).shotTex.xy - float2(0.5)) * (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).shotTex.zw;
                 float4 _566 = textures[_383].tex.sample(samplers[0].samp, _562, level(0.0));
                 float _578 = (_566.w * fast::clamp(0.3499999940395355224609375 + (dot((_566.xy * 2.0) - float2(1.0), _505) * 2.400000095367431640625), 0.0, 1.0)) * (1.0 - (_555 * 0.0362499989569187164306640625));
                 _545 += (textures[_387].tex.sample(samplers[0].samp, _562, level(0.0)).xyz * _578);
@@ -207,14 +207,14 @@ fragment ps_out ps(ps_in in [[stage_in]], constant TextureSlot* textures [[buffe
                 _609 = 0.829999983310699462890625;
             }
             _1866 = fast::clamp(1.0 - ((_506.z + 0.0040000001899898052215576171875) * 0.0416666679084300994873046875), 0.0, 1.0);
-            _1867 = float4(mix(_589, mix(float3(0.920000016689300537109375, 0.319999992847442626953125, 0.02500000037252902984619140625), float3(1.0, 0.9700000286102294921875, 0.63999998569488525390625), float3(smoothstep(0.0, 0.930000007152557373046875, dot(_589, float3(0.2800000011920928955078125, 0.569999992847442626953125, 0.1500000059604644775390625))))), float3(_410 ? 0.0999999940395355224609375 : 0.0379999987781047821044921875)), precise::min(0.980000019073486328125, (((((1.0099999904632568359375 * (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.w) * smoothstep(0.064999997615814208984375, 0.589999973773956298828125, _507)) * mix(1.0, smoothstep(0.2800000011920928955078125, 0.87999999523162841796875, _507), 0.17000000178813934326171875)) * (0.25 + (0.790000021457672119140625 * smoothstep(0.14000000059604644775390625, 0.4900000095367431640625, fract((_524 * 60.0) + (0.1500000059604644775390625 * _531)))))) * fast::clamp(_548 / (_410 ? 5.599999904632568359375 : 3.8999998569488525390625), 0.0, 1.0)) * _609));
+            _1867 = float4(mix(_589, mix(float3(0.920000016689300537109375, 0.319999992847442626953125, 0.02500000037252902984619140625), float3(1.0, 0.9700000286102294921875, 0.63999998569488525390625), float3(smoothstep(0.0, 0.930000007152557373046875, dot(_589, float3(0.2800000011920928955078125, 0.569999992847442626953125, 0.1500000059604644775390625))))), float3(_410 ? 0.0999999940395355224609375 : 0.0379999987781047821044921875)), precise::min(0.980000019073486328125, (((((1.0099999904632568359375 * (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.w) * smoothstep(0.064999997615814208984375, 0.589999973773956298828125, _507)) * mix(1.0, smoothstep(0.2800000011920928955078125, 0.87999999523162841796875, _507), 0.17000000178813934326171875)) * (0.25 + (0.790000021457672119140625 * smoothstep(0.14000000059604644775390625, 0.4900000095367431640625, fract((_524 * 60.0) + (0.1500000059604644775390625 * _531)))))) * fast::clamp(_548 / (_410 ? 5.599999904632568359375 : 3.8999998569488525390625), 0.0, 1.0)) * _609));
             break;
         }
-        if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x == 21.0)
+        if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x == 21.0)
         {
             float2 _627 = float2(in.in_var_TEXCOORD.x - 0.5, 0.5 - in.in_var_TEXCOORD.y) * 3.849999904632568359375;
-            float _634 = (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.x * 6.28318500518798828125;
-            float _637 = length(_627 * float2(1.0, 0.7799999713897705078125)) / (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.z;
+            float _634 = (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.x * 6.28318500518798828125;
+            float _637 = length(_627 * float2(1.0, 0.7799999713897705078125)) / (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.z;
             float _640 = sin(_634);
             float2 _643 = (_627 * 6.0) + (float2(cos(_634), _640) * 0.839999973773956298828125);
             float2 _644 = floor(_643);
@@ -239,21 +239,21 @@ fragment ps_out ps(ps_in in [[stage_in]], constant TextureSlot* textures [[buffe
             {
                 float _770 = float(_766);
                 float _775 = fract(sin(dot(float2(_770, 3.3599998950958251953125), float2(13.97000026702880859375, 72.8300018310546875))) * 4371.169921875);
-                float _782 = fract((*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.x + fract(sin(dot(float2(_770, 1.60000002384185791015625), float2(13.97000026702880859375, 72.8300018310546875))) * 4371.169921875));
-                float _802 = length(((_627 / float2((*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.z)) - float2((((_766 & 1) != 0) ? 1.0 : (-1.0)) * ((0.119999997317790985107421875 + (0.2800000011920928955078125 * _775)) + (0.0670000016689300537109375 * sin(_770 + _634))), ((_782 * 0.829999983310699462890625) - 0.310000002384185791015625) + (0.12999999523162841796875 * _775))) * float2(1.0, 0.5099999904632568359375));
+                float _782 = fract((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.x + fract(sin(dot(float2(_770, 1.60000002384185791015625), float2(13.97000026702880859375, 72.8300018310546875))) * 4371.169921875));
+                float _802 = length(((_627 / float2((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.z)) - float2((((_766 & 1) != 0) ? 1.0 : (-1.0)) * ((0.119999997317790985107421875 + (0.2800000011920928955078125 * _775)) + (0.0670000016689300537109375 * sin(_770 + _634))), ((_782 * 0.829999983310699462890625) - 0.310000002384185791015625) + (0.12999999523162841796875 * _775))) * float2(1.0, 0.5099999904632568359375));
                 _763 += (sin(3.141590118408203125 * _782) * ((0.550000011920928955078125 * exp(_802 * (-112.0))) + (0.310000002384185791015625 * exp(_802 * (-55.0)))));
                 _766++;
                 continue;
             }
-            float _815 = (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.y * ((((smoothstep(0.104999996721744537353515625, 0.305000007152557373046875, _637) * (1.0 - smoothstep(0.23999999463558197021484375, 0.589999973773956298828125 + ((precise::max(0.0, _713) * _747) * 0.23999999463558197021484375), _637))) * (0.2800000011920928955078125 + (1.39999997615814208984375 * _747))) * (0.4099999964237213134765625 + (0.819999992847442626953125 * mix(mix(fract(sin(dot(_679, float2(13.97000026702880859375, 72.8300018310546875))) * 4371.169921875), fract(sin(dot(_679 + float2(1.0, 0.0), float2(13.97000026702880859375, 72.8300018310546875))) * 4371.169921875), _694), mix(fract(sin(dot(_679 + float2(0.0, 1.0), float2(13.97000026702880859375, 72.8300018310546875))) * 4371.169921875), fract(sin(dot(_679 + float2(1.0), float2(13.97000026702880859375, 72.8300018310546875))) * 4371.169921875), _694), _684.y)))) + (1.83000004291534423828125 * _763));
+            float _815 = (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.y * ((((smoothstep(0.104999996721744537353515625, 0.305000007152557373046875, _637) * (1.0 - smoothstep(0.23999999463558197021484375, 0.589999973773956298828125 + ((precise::max(0.0, _713) * _747) * 0.23999999463558197021484375), _637))) * (0.2800000011920928955078125 + (1.39999997615814208984375 * _747))) * (0.4099999964237213134765625 + (0.819999992847442626953125 * mix(mix(fract(sin(dot(_679, float2(13.97000026702880859375, 72.8300018310546875))) * 4371.169921875), fract(sin(dot(_679 + float2(1.0, 0.0), float2(13.97000026702880859375, 72.8300018310546875))) * 4371.169921875), _694), mix(fract(sin(dot(_679 + float2(0.0, 1.0), float2(13.97000026702880859375, 72.8300018310546875))) * 4371.169921875), fract(sin(dot(_679 + float2(1.0), float2(13.97000026702880859375, 72.8300018310546875))) * 4371.169921875), _694), _684.y)))) + (1.83000004291534423828125 * _763));
             _1866 = gl_FragCoord.z;
-            _1867 = float4(mix(mix(float3(1.0, 0.560000002384185791015625, 0.04500000178813934326171875), float3(1.0, 0.925000011920928955078125, 0.37999999523162841796875), float3(smoothstep(0.07999999821186065673828125, 1.12000000476837158203125, _815))), float3(1.0, 0.98500001430511474609375, 0.819999992847442626953125), float3(fast::clamp((1.5499999523162841796875 * _763) * (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.y, 0.0, 1.0))), fast::clamp(_815, 0.0, 1.0));
+            _1867 = float4(mix(mix(float3(1.0, 0.560000002384185791015625, 0.04500000178813934326171875), float3(1.0, 0.925000011920928955078125, 0.37999999523162841796875), float3(smoothstep(0.07999999821186065673828125, 1.12000000476837158203125, _815))), float3(1.0, 0.98500001430511474609375, 0.819999992847442626953125), float3(fast::clamp((1.5499999523162841796875 * _763) * (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.y, 0.0, 1.0))), fast::clamp(_815, 0.0, 1.0));
             break;
         }
-        if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x == 18.0)
+        if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x == 18.0)
         {
-            float2 _837 = ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).shotCurve.xy + fast::clamp(in.in_var_TEXCOORD, float2(0.02500000037252902984619140625), float2(0.97500002384185791015625))) * float2(0.25, 0.3333333432674407958984375);
-            uint _840 = uint((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.w);
+            float2 _837 = ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).shotCurve.xy + fast::clamp(in.in_var_TEXCOORD, float2(0.02500000037252902984619140625), float2(0.97500002384185791015625))) * float2(0.25, 0.3333333432674407958984375);
+            uint _840 = uint((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.w);
             float4 _846 = textures[_840].tex.sample(samplers[0].samp, _837, level(0.0));
             float _873 = _846.y;
             float _877 = (((((textures[_840].tex.sample(samplers[0].samp, (_837 + float2(0.0029150000773370265960693359375, 0.00388666684739291667938232421875)), level(0.0)).y + textures[_840].tex.sample(samplers[0].samp, (_837 - float2(0.0029150000773370265960693359375, 0.00388666684739291667938232421875)), level(0.0)).y) + textures[_840].tex.sample(samplers[0].samp, (_837 + float2(0.0029150000773370265960693359375, -0.00388666684739291667938232421875)), level(0.0)).y) + textures[_840].tex.sample(samplers[0].samp, (_837 - float2(0.0029150000773370265960693359375, -0.00388666684739291667938232421875)), level(0.0)).y) + _873) * 0.122000001370906829833984375) * smoothstep(0.0, 0.0599999986588954925537109375, precise::min(precise::min(in.in_var_TEXCOORD.x, in.in_var_TEXCOORD.y), precise::min(1.0 - in.in_var_TEXCOORD.x, 1.0 - in.in_var_TEXCOORD.y)));
@@ -276,24 +276,24 @@ fragment ps_out ps(ps_in in [[stage_in]], constant TextureSlot* textures [[buffe
             float _917 = (1.2200000286102294921875 * _873) * ((0.3499999940395355224609375 + (0.189999997615814208984375 * _912)) + _915);
             float _935 = smoothstep(0.0, 0.180000007152557373046875, _873);
             _1866 = gl_FragCoord.z;
-            _1867 = float4(mix(mix((*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.xyz * float3(1.14999997615814208984375, 1.0, 0.829999983310699462890625), (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.xyz * float3(1.0, 0.839999973773956298828125 + (0.1599999964237213134765625 * _912), 0.75 + (0.25 * _912)), float3(_935)), float3(1.0, 0.824999988079071044921875, 0.2899999916553497314453125), float3(fast::clamp(_915, 0.0, 1.0) * _935)) * (1.0 + (0.100000001490116119384765625 * _910)), precise::min(0.920000016689300537109375, (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.w * (_917 + ((1.0 - fast::clamp(_917, 0.0, 1.0)) * _877))));
+            _1867 = float4(mix(mix((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.xyz * float3(1.14999997615814208984375, 1.0, 0.829999983310699462890625), (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.xyz * float3(1.0, 0.839999973773956298828125 + (0.1599999964237213134765625 * _912), 0.75 + (0.25 * _912)), float3(_935)), float3(1.0, 0.824999988079071044921875, 0.2899999916553497314453125), float3(fast::clamp(_915, 0.0, 1.0) * _935)) * (1.0 + (0.100000001490116119384765625 * _910)), precise::min(0.920000016689300537109375, (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.w * (_917 + ((1.0 - fast::clamp(_917, 0.0, 1.0)) * _877))));
             break;
         }
-        if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x == 14.0)
+        if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x == 14.0)
         {
             float3 _953 = fast::normalize(in.in_var_NORMAL);
-            float _960 = fast::clamp(dot(_953, fast::normalize((*reinterpret_cast<const device type_frame*>(addresses.vertex)).eye.xyz - in.in_var_POSITION)), 0.0, 1.0);
+            float _960 = fast::clamp(dot(_953, fast::normalize((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).eye.xyz - in.in_var_POSITION)), 0.0, 1.0);
             float _961 = 1.0 - _960;
             float4 _984 = float4(in.in_var_POSITION, 0.0);
             float4 _989 = float4(_953, 1.0);
-            float3 _1004 = (-_984.zyx) + (*reinterpret_cast<const device type_frame*>(addresses.vertex)).eye.zyx;
+            float3 _1004 = (-_984.zyx) + (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).eye.zyx;
             float _1005 = _960 * 0.16000001132488250732421875;
-            float3 _1008 = _984.xyz + (-(*reinterpret_cast<const device type_frame*>(addresses.vertex)).eye.xyz);
+            float3 _1008 = _984.xyz + (-(*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).eye.xyz);
             float4 _1011;
-            _1011.x = fast::clamp(1.0 / (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.y, -3.4028234663852885981170418348452e+38, 3.4028234663852885981170418348452e+38);
+            _1011.x = fast::clamp(1.0 / (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.y, -3.4028234663852885981170418348452e+38, 3.4028234663852885981170418348452e+38);
             float3 _1012 = _1008.zxy;
-            _1011.z = fast::clamp(1.0 / (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.z, -3.4028234663852885981170418348452e+38, 3.4028234663852885981170418348452e+38);
-            float4 _1022 = (_1011.xxzz * abs(float4(gl_FragCoord.xy - float2(0.5), 0.0, 0.0).xxyy)) + (float4(0.100000001490116119384765625, -0.100000001490116119384765625, -0.100000001490116119384765625, 0.100000001490116119384765625) * float4(0.0166666693985462188720703125, (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.x, 0.0, 0.0).yyyy).ywxz;
+            _1011.z = fast::clamp(1.0 / (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.z, -3.4028234663852885981170418348452e+38, 3.4028234663852885981170418348452e+38);
+            float4 _1022 = (_1011.xxzz * abs(float4(gl_FragCoord.xy - float2(0.5), 0.0, 0.0).xxyy)) + (float4(0.100000001490116119384765625, -0.100000001490116119384765625, -0.100000001490116119384765625, 0.100000001490116119384765625) * float4(0.0166666693985462188720703125, (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.x, 0.0, 0.0).yyyy).ywxz;
             float3 _1023 = _1004.xzy;
             float4 _1028;
             _1028.z = fast::clamp(rsqrt(abs(dot(_1012, _1012))), -3.4028234663852885981170418348452e+38, 3.4028234663852885981170418348452e+38);
@@ -307,10 +307,10 @@ fragment ps_out ps(ps_in in [[stage_in]], constant TextureSlot* textures [[buffe
             float4 _1048 = float4(1.0, 2.0, 0.0, 0.0);
             _1048.z = fast::clamp(rsqrt(abs(dot(_1043, _1043))), -3.4028234663852885981170418348452e+38, 3.4028234663852885981170418348452e+38);
             float2 _1057 = fract(float4(in.in_var_TEXCOORD, 0.0, 0.0).xy);
-            float4 _1059 = textures[uint((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.w)].tex.sample(samplers[0].samp, _1057, level(0.0));
-            float4 _1066 = textures[uint((*reinterpret_cast<const device type_frame*>(addresses.vertex)).shotTex.y)].tex.sample(samplers[0].samp, _1057, level(0.0));
+            float4 _1059 = textures[uint((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.w)].tex.sample(samplers[0].samp, _1057, level(0.0));
+            float4 _1066 = textures[uint((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).shotTex.y)].tex.sample(samplers[0].samp, _1057, level(0.0));
             float4 _1067 = float4(_1066.y, _1066.x, _347.z, _347.w);
-            uint _1070 = uint((*reinterpret_cast<const device type_frame*>(addresses.vertex)).shotTex.z);
+            uint _1070 = uint((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).shotTex.z);
             float4 _1076 = textures[_1070].tex.sample(samplers[0].samp, fract(_1022.xz), level(0.0));
             float4 _1077 = float4(float2(0.5).x, _1022.y, float2(0.5).y, _1022.w);
             float4 _1081 = textures[_1070].tex.sample(samplers[0].samp, fract(_1022.yw), level(0.0));
@@ -338,7 +338,7 @@ fragment ps_out ps(ps_in in [[stage_in]], constant TextureSlot* textures [[buffe
             _1077.w = 0.5;
             float3 _1131 = _1031.yxz;
             float4 _1135 = float4(_1109.x, _1122.x, _1122.y, _1122.z).zywx + float4(0.5, 0.5, 0.5, 2.0);
-            float _1136 = dot(_1131, float4(fast::normalize(in.in_var_POSITION - (*reinterpret_cast<const device type_frame*>(addresses.vertex)).eye.xyz), 0.0).zxy) + (-0.766044437885284423828125);
+            float _1136 = dot(_1131, float4(fast::normalize(in.in_var_POSITION - (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).eye.xyz), 0.0).zxy) + (-0.766044437885284423828125);
             float3 _1138 = float3(0.0, 0.016618311405181884765625, 0.0960299074649810791015625) * _1135.yyy;
             float4 _1139 = float4(_1093.x, _1138.x, _1138.y, _1138.z);
             float3 _1141 = float3(0.0, 0.0166900157928466796875, 0.00159652531147003173828125) * _1135.zzz;
@@ -456,20 +456,20 @@ fragment ps_out ps(ps_in in [[stage_in]], constant TextureSlot* textures [[buffe
             float4 _1404 = float4(_1403.x, _1403.y, _1403.z, _1246.w);
             float4 _1405 = _1386 * float4(1.0, 5.0, 5.0, 5.0);
             _1404.w = _1388 * precise::max(_1398, _1398);
-            float3 _1430 = precise::min((((_1405.xxx * float4(mix(float3(-0.5, 0.0, 0.0), float3(0.300000011920928955078125, 0.0, 1.2000000476837158203125), float3(_961)) * _961, 1.0).xyz) + ((_1404.www * ((-_1403.xzy) + textures[uint((*reinterpret_cast<const device type_frame*>(addresses.vertex)).shotTex.x)].tex.sample(samplers[0].samp, fract(_1368.xy), level(0.0)).xyz).xyz) + _1404.xzy).xyz).xyz + _1405.yzw).xyz, float3(4.0)).xyz + float4(0.0, 0.0, 0.0, _346).xyz;
+            float3 _1430 = precise::min((((_1405.xxx * float4(mix(float3(-0.5, 0.0, 0.0), float3(0.300000011920928955078125, 0.0, 1.2000000476837158203125), float3(_961)) * _961, 1.0).xyz) + ((_1404.www * ((-_1403.xzy) + textures[uint((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).shotTex.x)].tex.sample(samplers[0].samp, fract(_1368.xy), level(0.0)).xyz).xyz) + _1404.xzy).xyz).xyz + _1405.yzw).xyz, float3(4.0)).xyz + float4(0.0, 0.0, 0.0, _346).xyz;
             float4 _1431 = float4(_1430.x, _1430.y, _1430.z, _347.w);
-            _1431.w = precise::min(_1059.w, 4.0) * (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.w;
+            _1431.w = precise::min(_1059.w, 4.0) * (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.w;
             _1866 = gl_FragCoord.z;
             _1867 = _1431;
             break;
         }
-        if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x == 15.0)
+        if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x == 15.0)
         {
             _1866 = gl_FragCoord.z;
-            _1867 = textures[uint((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.w)].tex.sample(samplers[0].samp, in.in_var_TEXCOORD, level(0.0)) * float4(0.19607843458652496337890625, 0.121568627655506134033203125, 1.0, 1.7000000476837158203125 * (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.w);
+            _1867 = textures[uint((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.w)].tex.sample(samplers[0].samp, in.in_var_TEXCOORD, level(0.0)) * float4(0.19607843458652496337890625, 0.121568627655506134033203125, 1.0, 1.7000000476837158203125 * (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.w);
             break;
         }
-        if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x == 17.0)
+        if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x == 17.0)
         {
             float _1457 = abs(in.in_var_TEXCOORD.y);
             float _1460 = fast::clamp(fwidth(_1457) * 0.60000002384185791015625, 0.0199999995529651641845703125, 0.449999988079071044921875);
@@ -477,7 +477,7 @@ fragment ps_out ps(ps_in in [[stage_in]], constant TextureSlot* textures [[buffe
             _1867 = float4(in.in_var_NORMAL, in.in_var_TEXCOORD.x * (1.0 - smoothstep(0.60000002384185791015625 - _1460, 1.0 + _1460, _1457)));
             break;
         }
-        if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x == 13.0)
+        if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x == 13.0)
         {
             float _1486 = abs((in.in_var_TEXCOORD.y * 2.0) - 1.0) / precise::max(0.0199999995529651641845703125, sqrt(fast::clamp(precise::min(in.in_var_TEXCOORD.x * 2.099999904632568359375, (1.0 - in.in_var_TEXCOORD.x) * 4.099999904632568359375), 0.0, 1.0)));
             float _1489 = fast::clamp(fwidth(_1486) * 0.62000000476837158203125, 0.0350000001490116119384765625, 0.37999999523162841796875);
@@ -485,17 +485,17 @@ fragment ps_out ps(ps_in in [[stage_in]], constant TextureSlot* textures [[buffe
             _1867 = float4(mix(mix(float3(0.87000000476837158203125, 0.17000000178813934326171875, 0.017999999225139617919921875), float3(1.0, 0.569999992847442626953125, 0.02700000070035457611083984375), float3(fast::clamp(1.60000002384185791015625 - (_1486 * 1.7999999523162841796875), 0.0, 1.0))), float3(1.0, 1.0, 0.89999997615814208984375), float3(((1.0 - smoothstep(0.1599999964237213134765625 - _1489, 0.60000002384185791015625 + _1489, _1486)) * fast::clamp(0.560000002384185791015625 + (in.in_var_TEXCOORD.x * 0.86000001430511474609375), 0.0, 1.0)) * in.in_var_NORMAL.y)), ((1.0 - smoothstep(0.7599999904632568359375 - _1489, 1.0 + _1489, _1486)) * in.in_var_NORMAL.x) * fast::clamp(in.in_var_TEXCOORD.x * 3.400000095367431640625, 0.0, 1.0));
             break;
         }
-        if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x == 8.0)
+        if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x == 8.0)
         {
             float3 _1523 = fast::normalize(in.in_var_POSITION);
-            float3 _1533 = (*reinterpret_cast<const device type_frame*>(addresses.vertex)).eye.xyz - (*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj[3u].xyz;
-            float _1538 = dot(_1533, (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.xyz);
-            float _1539 = dot(_1523, (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.xyz);
+            float3 _1533 = (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).eye.xyz - (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj[3u].xyz;
+            float _1538 = dot(_1533, (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.xyz);
+            float _1539 = dot(_1523, (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.xyz);
             float _1564;
             float _1565;
             if (abs(_1539) > 9.9999999747524270787835121154785e-07)
             {
-                float2 _1557 = (float2(0.0, (*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj[2u].w) - float2(_1538)) / float2(_1539);
+                float2 _1557 = (float2(0.0, (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj[2u].w) - float2(_1538)) / float2(_1539);
                 float _1558 = _1557.x;
                 float _1559 = _1557.y;
                 _1564 = precise::max(0.0199999995529651641845703125, precise::min(_1558, _1559));
@@ -506,7 +506,7 @@ fragment ps_out ps(ps_in in [[stage_in]], constant TextureSlot* textures [[buffe
                 bool _1550;
                 if (!(_1538 < 0.0))
                 {
-                    _1550 = _1538 > (*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj[2u].w;
+                    _1550 = _1538 > (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj[2u].w;
                 }
                 else
                 {
@@ -523,49 +523,49 @@ fragment ps_out ps(ps_in in [[stage_in]], constant TextureSlot* textures [[buffe
             {
                 discard_fragment();
             }
-            float3 _1570 = _1533 - ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.xyz * _1538);
-            float3 _1572 = _1523 - ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.xyz * _1539);
+            float3 _1570 = _1533 - ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.xyz * _1538);
+            float3 _1572 = _1523 - ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.xyz * _1539);
             float _1574 = precise::max(dot(_1572, _1572), 9.9999999600419720025001879548654e-13);
             float _1577 = (-dot(_1570, _1572)) / _1574;
-            float _1580 = precise::max(_1564, precise::min(_1565, (*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj[3u].w * 2.2000000476837158203125));
+            float _1580 = precise::max(_1564, precise::min(_1565, (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj[3u].w * 2.2000000476837158203125));
             float _1581 = fast::clamp(_1577, _1580, _1565);
-            float _1584 = fast::clamp(_1538 + (_1539 * _1581), 0.0, (*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj[2u].w);
-            float _1588 = length(_1570 + (_1572 * _1581)) / (*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj[3u].w;
+            float _1584 = fast::clamp(_1538 + (_1539 * _1581), 0.0, (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj[2u].w);
+            float _1588 = length(_1570 + (_1572 * _1581)) / (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj[3u].w;
             if (_1588 >= 1.85000002384185791015625)
             {
                 discard_fragment();
             }
             float3 _1593 = _1570 + (_1572 * _1577);
-            float4 _1610 = (*reinterpret_cast<const device type_frame*>(addresses.vertex)).VP * float4((*reinterpret_cast<const device type_frame*>(addresses.vertex)).eye.xyz + (_1523 * fast::clamp(_1577 - sqrt(precise::max(0.0, ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj[3u].w * (*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj[3u].w) - dot(_1593, _1593)) / _1574), _1580, _1565)), 1.0);
-            float4 _1634 = textures[uint((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.w)].tex.sample(samplers[0].samp, fract(float2((_1584 * 0.085000000894069671630859375) - ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.z * 2.7999999523162841796875), (_1588 * 0.680000007152557373046875) + ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.z * 0.319999992847442626953125))), level(0.0));
+            float4 _1610 = (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).VP * float4((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).eye.xyz + (_1523 * fast::clamp(_1577 - sqrt(precise::max(0.0, ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj[3u].w * (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj[3u].w) - dot(_1593, _1593)) / _1574), _1580, _1565)), 1.0);
+            float4 _1634 = textures[uint((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.w)].tex.sample(samplers[0].samp, fract(float2((_1584 * 0.085000000894069671630859375) - ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.z * 2.7999999523162841796875), (_1588 * 0.680000007152557373046875) + ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.z * 0.319999992847442626953125))), level(0.0));
             float _1636 = 1.0 - smoothstep(0.23999999463558197021484375, 0.709999978542327880859375, _1588);
             float _1638 = 1.0 - smoothstep(0.689999997615814208984375, 1.059999942779541015625, _1588);
             _1866 = fast::clamp(_1610.z / precise::max(9.9999999747524270787835121154785e-07, _1610.w), 0.0, 1.0);
-            _1867 = float4(mix(mix(float3(0.36000001430511474609375, 0.0900000035762786865234375, 0.949999988079071044921875), float3(0.7400000095367431640625, 0.37999999523162841796875, 1.0), float3(_1638)), float3(1.0, 0.910000026226043701171875, 1.0), float3(_1636)) + (_1634.xyz * 0.115000002086162567138671875), ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.w * fast::clamp(((_1636 * 0.4000000059604644775390625) + (_1638 * (0.3300000131130218505859375 + (0.14000000059604644775390625 * _1634.w)))) + ((1.0 - smoothstep(0.439999997615814208984375, 1.85000002384185791015625, _1588)) * 0.23999999463558197021484375), 0.0, 1.0)) * (smoothstep(0.0, 1.0, _1584 + 0.3499999940395355224609375) * smoothstep(0.0, 5.0, (*reinterpret_cast<const device type_frame*>(addresses.vertex)).Obj[2u].w - _1584)));
+            _1867 = float4(mix(mix(float3(0.36000001430511474609375, 0.0900000035762786865234375, 0.949999988079071044921875), float3(0.7400000095367431640625, 0.37999999523162841796875, 1.0), float3(_1638)), float3(1.0, 0.910000026226043701171875, 1.0), float3(_1636)) + (_1634.xyz * 0.115000002086162567138671875), ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.w * fast::clamp(((_1636 * 0.4000000059604644775390625) + (_1638 * (0.3300000131130218505859375 + (0.14000000059604644775390625 * _1634.w)))) + ((1.0 - smoothstep(0.439999997615814208984375, 1.85000002384185791015625, _1588)) * 0.23999999463558197021484375), 0.0, 1.0)) * (smoothstep(0.0, 1.0, _1584 + 0.3499999940395355224609375) * smoothstep(0.0, 5.0, (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).Obj[2u].w - _1584)));
             break;
         }
-        uint _1672 = uint((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.w);
+        uint _1672 = uint((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.w);
         float4 _1679 = textures[_1672].tex.sample(samplers[0].samp, fract(in.in_var_TEXCOORD));
-        if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x == 16.0)
+        if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x == 16.0)
         {
             _1866 = gl_FragCoord.z;
-            _1867 = textures[_1672].tex.sample(samplers[0].samp, fract(in.in_var_TEXCOORD - float2((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.z, 0.0))) * (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint;
+            _1867 = textures[_1672].tex.sample(samplers[0].samp, fract(in.in_var_TEXCOORD - float2((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.z, 0.0))) * (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint;
             break;
         }
-        if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x == 7.0)
+        if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x == 7.0)
         {
             _1866 = gl_FragCoord.z;
-            _1867 = _1679 * (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint;
+            _1867 = _1679 * (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint;
             break;
         }
         float3 _1699 = fast::normalize(in.in_var_NORMAL);
-        float3 _1704 = fast::normalize((*reinterpret_cast<const device type_frame*>(addresses.vertex)).eye.xyz - in.in_var_POSITION);
+        float3 _1704 = fast::normalize((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).eye.xyz - in.in_var_POSITION);
         float _1705 = dot(_1699, _1704);
         float _1709 = powr(fast::clamp(1.0 - abs(_1705), 0.0, 1.0), 2.2000000476837158203125);
         bool _1714;
-        if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x >= 9.0)
+        if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x >= 9.0)
         {
-            _1714 = (*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x <= 11.0;
+            _1714 = (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x <= 11.0;
         }
         else
         {
@@ -574,23 +574,23 @@ fragment ps_out ps(ps_in in [[stage_in]], constant TextureSlot* textures [[buffe
         if (_1714)
         {
             float3 _1724 = float3(0.25, 0.3400000035762786865234375, 0.86000001430511474609375) * _1709;
-            if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x == 10.0)
+            if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x == 10.0)
             {
                 _1866 = gl_FragCoord.z;
-                _1867 = float4((_1679.xyz * 1.64999997615814208984375) + float3(0.37999999523162841796875, 0.07999999821186065673828125, 0.0900000035762786865234375), (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.w);
+                _1867 = float4((_1679.xyz * 1.64999997615814208984375) + float3(0.37999999523162841796875, 0.07999999821186065673828125, 0.0900000035762786865234375), (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.w);
                 break;
             }
-            if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x == 11.0)
+            if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x == 11.0)
             {
                 _1866 = gl_FragCoord.z;
-                _1867 = float4((_1679.xyz * 1.14999997615814208984375) + _1724, _1679.w * (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.w);
+                _1867 = float4((_1679.xyz * 1.14999997615814208984375) + _1724, _1679.w * (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.w);
                 break;
             }
             _1866 = gl_FragCoord.z;
-            _1867 = float4(((_1679.xyz * (0.4799999892711639404296875 + (0.430000007152557373046875 * fast::clamp(dot(_1699, fast::normalize(float3(-0.5, 0.800000011920928955078125, 0.550000011920928955078125))), 0.0, 1.0)))) + _1724) + float3(0.093599997460842132568359375, 0.021600000560283660888671875, 0.15300001204013824462890625), (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.w);
+            _1867 = float4(((_1679.xyz * (0.4799999892711639404296875 + (0.430000007152557373046875 * fast::clamp(dot(_1699, fast::normalize(float3(-0.5, 0.800000011920928955078125, 0.550000011920928955078125))), 0.0, 1.0)))) + _1724) + float3(0.093599997460842132568359375, 0.021600000560283660888671875, 0.15300001204013824462890625), (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.w);
             break;
         }
-        if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x == 3.0)
+        if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x == 3.0)
         {
             if (_1705 < 0.0)
             {
@@ -598,26 +598,26 @@ fragment ps_out ps(ps_in in [[stage_in]], constant TextureSlot* textures [[buffe
             }
             float _1768 = smoothstep(0.02999999932944774627685546875, 0.7200000286102294921875, _1709);
             _1866 = gl_FragCoord.z;
-            _1867 = float4(mix(mix(float3(0.939999997615814208984375, 0.180000007152557373046875, 0.02199999988079071044921875), float3(1.0, 0.699999988079071044921875, 0.23999999463558197021484375), float3(fast::clamp(0.4600000083446502685546875 + (0.62000000476837158203125 * dot(_1699, fast::normalize(float3(-0.449999988079071044921875, 0.810000002384185791015625, 0.319999992847442626953125)))), 0.0, 1.0))), float3(1.0, 1.0, 0.7799999713897705078125), float3(_1768)), (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.w * (0.63999998569488525390625 + (0.36000001430511474609375 * _1768)));
+            _1867 = float4(mix(mix(float3(0.939999997615814208984375, 0.180000007152557373046875, 0.02199999988079071044921875), float3(1.0, 0.699999988079071044921875, 0.23999999463558197021484375), float3(fast::clamp(0.4600000083446502685546875 + (0.62000000476837158203125 * dot(_1699, fast::normalize(float3(-0.449999988079071044921875, 0.810000002384185791015625, 0.319999992847442626953125)))), 0.0, 1.0))), float3(1.0, 1.0, 0.7799999713897705078125), float3(_1768)), (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.w * (0.63999998569488525390625 + (0.36000001430511474609375 * _1768)));
             break;
         }
-        if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x == 4.0)
+        if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x == 4.0)
         {
-            float _1795 = (*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.w * precise::max(_1679.w * 0.86000001430511474609375, precise::max(_1679.x, precise::max(_1679.z, _1679.y)) * 0.60000002384185791015625);
+            float _1795 = (*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.w * precise::max(_1679.w * 0.86000001430511474609375, precise::max(_1679.x, precise::max(_1679.z, _1679.y)) * 0.60000002384185791015625);
             float _1804;
-            if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.z > 0.4000000059604644775390625)
+            if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.z > 0.4000000059604644775390625)
             {
-                _1804 = _1795 * smoothstep(0.550000011920928955078125, 5.5, distance((*reinterpret_cast<const device type_frame*>(addresses.vertex)).eye.xyz, in.in_var_POSITION));
+                _1804 = _1795 * smoothstep(0.550000011920928955078125, 5.5, distance((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).eye.xyz, in.in_var_POSITION));
             }
             else
             {
                 _1804 = _1795;
             }
             _1866 = gl_FragCoord.z;
-            _1867 = float4((*reinterpret_cast<const device type_frame*>(addresses.vertex)).tint.xyz * (float3(0.670000016689300537109375) + (_1679.xyz * 0.660000026226043701171875)), _1804);
+            _1867 = float4((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).tint.xyz * (float3(0.670000016689300537109375) + (_1679.xyz * 0.660000026226043701171875)), _1804);
             break;
         }
-        if ((*reinterpret_cast<const device type_frame*>(addresses.vertex)).param.x == 6.0)
+        if ((*reinterpret_cast<const device type_frame*>(addresses.vertexAddress)).param.x == 6.0)
         {
             _1866 = gl_FragCoord.z;
             _1867 = float4((((_1679.xyz * (0.829999983310699462890625 + (0.3499999940395355224609375 * abs(_1699.y)))) + float3(0.36000001430511474609375, 0.180000007152557373046875, 0.004999999888241291046142578125)) + (float3(0.5, 0.3400000035762786865234375, 0.070000000298023223876953125) * _1709)) + float3(powr(fast::clamp(dot(reflect(-_1704, _1699), fast::normalize(float3(0.519999980926513671875, 0.670000016689300537109375, 0.550000011920928955078125))), 0.0, 1.0), 8.0)), 1.0);

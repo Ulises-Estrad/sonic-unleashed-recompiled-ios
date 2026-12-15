@@ -3,7 +3,7 @@
 #include <simd/simd.h>
 
 using namespace metal;
-struct Addresses { ulong vertex; ulong pixel; ulong shared; };
+struct Addresses { ulong vertexAddress; ulong pixelAddress; ulong sharedAddress; };
 struct TextureSlot { texture2d<float> tex; };
 struct SamplerSlot { sampler samp; };
 

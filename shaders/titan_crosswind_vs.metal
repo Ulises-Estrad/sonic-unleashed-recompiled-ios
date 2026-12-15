@@ -3,7 +3,7 @@
 #include <simd/simd.h>
 
 using namespace metal;
-struct Addresses { ulong vertex; ulong pixel; ulong shared; };
+struct Addresses { ulong vertexAddress; ulong pixelAddress; ulong sharedAddress; };
 struct TextureSlot { texture2d<float> tex; };
 struct SamplerSlot { sampler samp; };
 
@@ -33,7 +33,7 @@ vertex vs_out vs(vs_in in [[stage_in]], constant Addresses& addresses [[buffer(8
     vs_out out = {};
     uint _73 = min(110u, uint(in.in_var_BLENDINDICES.x));
     uint _75 = 3u * _73;
-    bool _89 = (*reinterpret_cast<const device type_Pose*>(addresses.vertex)).region.x < 0.5;
+    bool _89 = (*reinterpret_cast<const device type_Pose*>(addresses.vertexAddress)).region.x < 0.5;
     bool _113;
     if (_89)
     {
@@ -51,7 +51,7 @@ vertex vs_out vs(vs_in in [[stage_in]], constant Addresses& addresses [[buffer(8
     else
     {
         bool _112;
-        if ((*reinterpret_cast<const device type_Pose*>(addresses.vertex)).region.x < 1.5)
+        if ((*reinterpret_cast<const device type_Pose*>(addresses.vertexAddress)).region.x < 1.5)
         {
             bool _106;
             if (_73 >= 68u)
@@ -170,7 +170,7 @@ vertex vs_out vs(vs_in in [[stage_in]], constant Addresses& addresses [[buffer(8
     else
     {
         bool _192;
-        if ((*reinterpret_cast<const device type_Pose*>(addresses.vertex)).region.x < 1.5)
+        if ((*reinterpret_cast<const device type_Pose*>(addresses.vertexAddress)).region.x < 1.5)
         {
             bool _191;
             if (_158 >= 68u)
@@ -289,7 +289,7 @@ vertex vs_out vs(vs_in in [[stage_in]], constant Addresses& addresses [[buffer(8
     else
     {
         bool _278;
-        if ((*reinterpret_cast<const device type_Pose*>(addresses.vertex)).region.x < 1.5)
+        if ((*reinterpret_cast<const device type_Pose*>(addresses.vertexAddress)).region.x < 1.5)
         {
             bool _277;
             if (_244 >= 68u)
@@ -391,9 +391,9 @@ vertex vs_out vs(vs_in in [[stage_in]], constant Addresses& addresses [[buffer(8
     }
     uint _330 = min(110u, uint(in.in_var_BLENDINDICES.w));
     uint _332 = 3u * _330;
-    float4 _336 = ((((*reinterpret_cast<const device type_Pose*>(addresses.vertex)).rows[_75] * in.in_var_BLENDWEIGHT.x) + ((*reinterpret_cast<const device type_Pose*>(addresses.vertex)).rows[_160] * in.in_var_BLENDWEIGHT.y)) + ((*reinterpret_cast<const device type_Pose*>(addresses.vertex)).rows[_246] * in.in_var_BLENDWEIGHT.z)) + ((*reinterpret_cast<const device type_Pose*>(addresses.vertex)).rows[_332] * in.in_var_BLENDWEIGHT.w);
-    float4 _341 = ((((*reinterpret_cast<const device type_Pose*>(addresses.vertex)).rows[_75 + 1u] * in.in_var_BLENDWEIGHT.x) + ((*reinterpret_cast<const device type_Pose*>(addresses.vertex)).rows[_160 + 1u] * in.in_var_BLENDWEIGHT.y)) + ((*reinterpret_cast<const device type_Pose*>(addresses.vertex)).rows[_246 + 1u] * in.in_var_BLENDWEIGHT.z)) + ((*reinterpret_cast<const device type_Pose*>(addresses.vertex)).rows[_332 + 1u] * in.in_var_BLENDWEIGHT.w);
-    float4 _346 = ((((*reinterpret_cast<const device type_Pose*>(addresses.vertex)).rows[_75 + 2u] * in.in_var_BLENDWEIGHT.x) + ((*reinterpret_cast<const device type_Pose*>(addresses.vertex)).rows[_160 + 2u] * in.in_var_BLENDWEIGHT.y)) + ((*reinterpret_cast<const device type_Pose*>(addresses.vertex)).rows[_246 + 2u] * in.in_var_BLENDWEIGHT.z)) + ((*reinterpret_cast<const device type_Pose*>(addresses.vertex)).rows[_332 + 2u] * in.in_var_BLENDWEIGHT.w);
+    float4 _336 = ((((*reinterpret_cast<const device type_Pose*>(addresses.vertexAddress)).rows[_75] * in.in_var_BLENDWEIGHT.x) + ((*reinterpret_cast<const device type_Pose*>(addresses.vertexAddress)).rows[_160] * in.in_var_BLENDWEIGHT.y)) + ((*reinterpret_cast<const device type_Pose*>(addresses.vertexAddress)).rows[_246] * in.in_var_BLENDWEIGHT.z)) + ((*reinterpret_cast<const device type_Pose*>(addresses.vertexAddress)).rows[_332] * in.in_var_BLENDWEIGHT.w);
+    float4 _341 = ((((*reinterpret_cast<const device type_Pose*>(addresses.vertexAddress)).rows[_75 + 1u] * in.in_var_BLENDWEIGHT.x) + ((*reinterpret_cast<const device type_Pose*>(addresses.vertexAddress)).rows[_160 + 1u] * in.in_var_BLENDWEIGHT.y)) + ((*reinterpret_cast<const device type_Pose*>(addresses.vertexAddress)).rows[_246 + 1u] * in.in_var_BLENDWEIGHT.z)) + ((*reinterpret_cast<const device type_Pose*>(addresses.vertexAddress)).rows[_332 + 1u] * in.in_var_BLENDWEIGHT.w);
+    float4 _346 = ((((*reinterpret_cast<const device type_Pose*>(addresses.vertexAddress)).rows[_75 + 2u] * in.in_var_BLENDWEIGHT.x) + ((*reinterpret_cast<const device type_Pose*>(addresses.vertexAddress)).rows[_160 + 2u] * in.in_var_BLENDWEIGHT.y)) + ((*reinterpret_cast<const device type_Pose*>(addresses.vertexAddress)).rows[_246 + 2u] * in.in_var_BLENDWEIGHT.z)) + ((*reinterpret_cast<const device type_Pose*>(addresses.vertexAddress)).rows[_332 + 2u] * in.in_var_BLENDWEIGHT.w);
     bool _370;
     if (_89)
     {
@@ -411,7 +411,7 @@ vertex vs_out vs(vs_in in [[stage_in]], constant Addresses& addresses [[buffer(8
     else
     {
         bool _364;
-        if ((*reinterpret_cast<const device type_Pose*>(addresses.vertex)).region.x < 1.5)
+        if ((*reinterpret_cast<const device type_Pose*>(addresses.vertexAddress)).region.x < 1.5)
         {
             bool _363;
             if (_330 >= 68u)

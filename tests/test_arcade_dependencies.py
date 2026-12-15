@@ -43,9 +43,9 @@ class BossArchiveDependencyTests(unittest.TestCase):
              if country["stages"][-1].get("boss")}, expected,
         )
         import re
-        patch = (Path(__file__).resolve().parents[1] / "patches/UnleashedRecomp-iOS-Day-Stage-Arcade.patch").read_text()
+        native = (Path(__file__).resolve().parents[1] / "src/UnleashedRecomp/patches/arcade_native_catalog.h").read_text(encoding="utf-8")
         by_country = {}
-        for country, label in re.findall(r'^\+    \{([0-8]), \d+, "\w+", "([^"]+)"(?:, [^}]*)?\},$', patch, re.M):
+        for country, label in re.findall(r'^    \{([0-8]), \d+, "\w+", "([^"]+)"(?:, [^}]*)?\},$', native, re.M):
             by_country[country] = label
         self.assertEqual({country: by_country[country] for country in ("3", "1", "6")},
                          {"3": "Egg Beetle", "1": "Egg Devil Ray", "6": "Egg Lancer"})

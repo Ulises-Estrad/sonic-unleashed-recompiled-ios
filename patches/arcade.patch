@@ -202,7 +202,23 @@ diff --git a/UnleashedRecomp/app.cpp b/UnleashedRecomp/app.cpp
  void App::Restart(std::vector<std::string> restartArgs)
  {
      os::process::StartProcess(os::process::GetExecutablePath(), restartArgs, os::process::GetWorkingDirectory());
-@@ -43,6 +131,20 @@
+@@ -28,10 +116,15 @@
+     std::_Exit(0);
+ }
+ 
++// The game owns this thread for its update loop. On iOS it differs from
++// the UIKit event thread, and loading updates can run on another worker.
++static thread_local bool g_isGameThread = false;
++
+ // SWA::CApplication::CApplication
+ PPC_FUNC_IMPL(__imp__sub_824EB490);
+ PPC_FUNC(sub_824EB490)
+ {
++    g_isGameThread = true;
+     App::s_isInit = true;
+     App::s_isMissingDLC = !Installer::checkAllDLC(GetGamePath());
+     App::s_language = Config::Language;
+@@ -43,6 +136,20 @@
  }
  
  static std::thread::id g_mainThreadId = std::this_thread::get_id();
@@ -223,16 +239,17 @@ diff --git a/UnleashedRecomp/app.cpp b/UnleashedRecomp/app.cpp
  
  // SWA::CApplication::Update
  PPC_FUNC_IMPL(__imp__sub_822C1130);
-@@ -71,6 +173,8 @@
-         SDL_PumpEvents();
-         SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+@@ -73,6 +180,9 @@
          GameWindow::Update();
-+        // Only the final-boss director is held. The arena and its emitters keep game time.
-+        CheckTitan();
      }
  
++    if (g_isGameThread)
++        CheckTitan();
++
      AudioPatches::Update(App::s_deltaTime);
-@@ -92,6 +196,43 @@
+     InspirePatches::Update();
+ 
+@@ -92,6 +202,43 @@
      if (Config::EnableStageCollisionDebugView)
          *SWA::SGlobals::ms_IsCollisionRender = true;
  

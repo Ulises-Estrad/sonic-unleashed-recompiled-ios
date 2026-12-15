@@ -98,6 +98,7 @@ static bool CheckTitan()
     const bool start = state == TitanPhase::Pending;
     if (start)
     {
+        LOGN("Titan: starting battle on the game thread.");
         titanPhase = TitanPhase::Fighting;
         practiceFrames = 0;
     }

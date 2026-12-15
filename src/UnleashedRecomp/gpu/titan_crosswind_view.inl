@@ -57,6 +57,14 @@ void initCrosswindMesh()
 void renderAttackMotion(V origin,float pixelsPerUnit,float fade)
 {
     if (!echoTarget || !width || !height) return;
+#ifdef UNLEASHED_RECOMP_IOS
+    const auto *source = TitanMetal::attackSource(g_backBuffer->texture,
+        g_intermediaryBackBufferTexture.get(), width, height,
+        g_intermediaryBackBufferTextureWidth, g_intermediaryBackBufferTextureHeight);
+    if (!source) return;
+#else
+    const auto *source = g_backBuffer->texture;
+#endif
     const V screen = XMVector3TransformCoord(origin, f.vp);
     const int aw = EchoColumns * EchoTile, ah = EchoRows * EchoTile;
     const int extent = int(.66f * height);
@@ -76,7 +84,7 @@ void renderAttackMotion(V origin,float pixelsPerUnit,float fade)
                   RenderTextureBarrier(attackColor.get(), RenderTextureLayout::COPY_DEST));
     const RenderBox region(x,y,x+w,y+h);
     cmd->copyTextureRegion(RenderTextureCopyLocation::Subresource(attackColor.get(),0),
-                           RenderTextureCopyLocation::Subresource(g_backBuffer->texture,0),0,0,0,&region);
+                           RenderTextureCopyLocation::Subresource(source,0),0,0,0,&region);
     cmd->barriers(RenderBarrierStage::GRAPHICS,
                   RenderTextureBarrier(attackColor.get(), RenderTextureLayout::SHADER_READ));
     AddBarrier(g_backBuffer, RenderTextureLayout::COLOR_WRITE);

@@ -76,6 +76,11 @@ jobs:
             "$GITHUB_WORKSPACE/tests/metal_pipeline_cache_policy_test.cpp" \
             -o "$RUNNER_TEMP/metal-cache-test"
           "$RUNNER_TEMP/metal-cache-test"
+          clang++ -std=c++20 -Wall -Wextra -Werror \
+            -I "$RUNNER_TEMP/UnleashedRecomp/UnleashedRecomp/gpu" \
+            "$GITHUB_WORKSPACE/tests/titan_metal_test.cpp" \
+            -o "$RUNNER_TEMP/titan-metal-test"
+          "$RUNNER_TEMP/titan-metal-test"
 
       - name: Test Arcade stage music policy
         run: |

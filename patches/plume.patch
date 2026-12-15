@@ -560,7 +560,56 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
              checkActiveRenderEncoder();
  
              // Store state cache
-@@ -3108,6 +3489,7 @@
+@@ -2984,15 +3365,21 @@
+
+         MetalAutoreleasePool releasePool;
++        // Swap-chain drawables and allocated textures are sibling types.
++        // Obtain the MTLTexture through their common interface before encoding.
++        if (dstLocation.type != RenderTextureCopyType::SUBRESOURCE || !dstLocation.texture) return;
++        const auto *dstTexture = static_cast<const ExtendedRenderTexture *>(dstLocation.texture);
++        auto *dst = dstTexture->getTexture();
++        if (!dst || dst->framebufferOnly()) return;
++        const bool upload = srcLocation.type == RenderTextureCopyType::PLACED_FOOTPRINT;
++        const auto *srcTexture = upload ? nullptr : static_cast<const ExtendedRenderTexture *>(srcLocation.texture);
++        auto *src = srcTexture ? srcTexture->getTexture() : nullptr;
++        if (upload ? !srcLocation.buffer : (!src || src->framebufferOnly())) return;
++
+         endOtherEncoders(EncoderType::Blit);
+         checkActiveBlitEncoder();
+         activeType = EncoderType::Blit;
+
+-        const MetalTexture *dstTexture = static_cast<const MetalTexture *>(dstLocation.texture);
+-        const MetalTexture *srcTexture = static_cast<const MetalTexture *>(srcLocation.texture);
+-        const MetalBuffer *dstBuffer = static_cast<const MetalBuffer *>(dstLocation.buffer);
+-        const MetalBuffer *srcBuffer = static_cast<const MetalBuffer *>(srcLocation.buffer);
+-
+-        if (dstLocation.type == RenderTextureCopyType::SUBRESOURCE && srcLocation.type == RenderTextureCopyType::PLACED_FOOTPRINT) {
+-            assert(dstTexture != nullptr);
++        if (upload) {
++            const MetalBuffer *srcBuffer = static_cast<const MetalBuffer *>(srcLocation.buffer);
+             assert(srcBuffer != nullptr);
+
+@@ -3017,5 +3404,5 @@
+                 bytesPerImage,
+                 size,
+-                dstTexture->mtl,
++                dst,
+                 dstLocation.subresource.arrayIndex,
+                 dstLocation.subresource.mipLevel,
+@@ -3041,10 +3428,10 @@
+
+             activeBlitEncoder->copyFromTexture(
+-                srcTexture->mtl,                    // source texture
++                src,                    // source texture
+                 srcLocation.subresource.arrayIndex, // source slice (baseArrayLayer)
+                 srcLocation.subresource.mipLevel,   // source mipmap level
+                 srcOrigin,                          // source origin
+                 size,                               // copy size
+-                dstTexture->mtl,                    // destination texture
++                dst,                    // destination texture
+                 dstLocation.subresource.arrayIndex, // destination slice (baseArrayLayer)
+                 dstLocation.subresource.mipLevel,   // destination mipmap level
+@@ -3108,6 +3495,7 @@
          colorAttachment->setStoreAction(MTL::StoreActionMultisampleResolve);
  
          MTL::RenderCommandEncoder *encoder = mtl->renderCommandEncoder(renderPassDescriptor);
@@ -568,7 +617,7 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
          encoder->setLabel(MTLSTR("Resolve Texture Encoder"));
          encoder->endEncoding();
      }
-@@ -3374,6 +3756,7 @@
+@@ -3374,6 +3762,7 @@
              }
  
              activeRenderEncoder = mtl->renderCommandEncoder(renderDescriptor);
@@ -576,7 +625,7 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
              activeRenderEncoder->setLabel(MTLSTR("Graphics Render Encoder"));
  
              barrierWait(MetalBarrierStage::GRAPHICS, activeRenderEncoder);
-@@ -3695,6 +4078,8 @@
+@@ -3695,6 +4084,8 @@
              cmdBuffer->encodeWait(interfaceSemaphore->mtl, interfaceSemaphore->mtlEventValue++);
          }
  
@@ -585,7 +634,7 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
          cmdBuffer->commit();
  
          // Commit all command lists except the last one
-@@ -3796,7 +4181,14 @@
+@@ -3796,7 +4187,14 @@
  
          const std::string deviceName(mtl->name()->utf8String());
          description.name = deviceName;
@@ -600,7 +649,7 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
          description.driverVersion = 1; // Unavailable
          description.vendor = mtl->supportsFamily(MTL::GPUFamilyApple1) ? RenderDeviceVendor::APPLE : getRenderDeviceVendor(mtl->registryID());
          description.dedicatedVideoMemory = mtl->recommendedMaxWorkingSetSize();
-@@ -3856,6 +4248,7 @@
+@@ -3856,6 +4254,7 @@
  
      MetalDevice::~MetalDevice() {
          MetalAutoreleasePool releasePool;
@@ -608,7 +657,7 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
          if (timestampCounterSet != nullptr) {
              timestampCounterSet->release();
          }
-@@ -3868,6 +4261,10 @@
+@@ -3868,6 +4267,10 @@
          clearVertexFunction->release();
          clearColorFunction->release();
          clearDepthFunction->release();
@@ -619,7 +668,7 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
          sharedBlitDescriptor->release();
  
          if (residencySet != nullptr) {
-@@ -3876,6 +4273,27 @@
+@@ -3876,6 +4279,27 @@
          }
  
          mtl->release();
@@ -647,7 +696,7 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
      }
  
      std::unique_ptr<RenderDescriptorSet> MetalDevice::createDescriptorSet(const RenderDescriptorSetDesc &desc) {
-@@ -4109,6 +4527,12 @@
+@@ -4109,6 +4533,12 @@
          clearColorFunction = clearShaderLibrary->newFunction(MTLSTR("clearColorFrag"));
          clearDepthFunction = clearShaderLibrary->newFunction(MTLSTR("clearDepthFrag"));
  
@@ -660,7 +709,7 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
          // Create depth stencil clear states
          MTL::StencilDescriptor *stencilDescriptor = MTL::StencilDescriptor::alloc()->init();
          stencilDescriptor->setDepthStencilPassOperation(MTL::StencilOperationReplace);
-@@ -4160,7 +4584,9 @@
+@@ -4160,7 +4590,9 @@
              std::lock_guard lock(resourcesMutex);
              if (residencySet != nullptr) {
                  residencySet->addAllocation(resource);
@@ -670,7 +719,7 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
              }
              if (addressable) {
                  gpuAddressableResources.push_back(resource);
-@@ -4173,7 +4599,9 @@
+@@ -4173,7 +4605,9 @@
              std::lock_guard lock(resourcesMutex);
              if (residencySet != nullptr) {
                  residencySet->removeAllocation(resource);
@@ -701,6 +750,13 @@ diff --git a/plume_metal.h b/plume_metal.h
          EncoderType activeType = EncoderType::None;
          bool startedEncoding = false;
          MTL::RenderCommandEncoder *activeRenderEncoder = nullptr;
+@@ -583,5 +587,5 @@
+         std::unique_ptr<RenderTextureView> createTextureView(const RenderTextureViewDesc &desc) const override;
+         void setName(const std::string &name) override;
+-        MTL::Texture* getTexture() const override { return mtl->texture(); }
++        MTL::Texture* getTexture() const override { return mtl ? mtl->texture() : nullptr; }
+     };
+
 @@ -711,6 +715,7 @@
          MTL::DepthStencilState *clearDepthState;
          MTL::DepthStencilState *clearStencilState;

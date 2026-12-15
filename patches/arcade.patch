@@ -500,7 +500,25 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
          } addPipeline;
  
          struct
-@@ -1848,6 +1914,13 @@
+@@ -1600,4 +1666,9 @@
+ }
+
++#ifdef UNLEASHED_RECOMP_IOS
++#include "titan_metal.h"
++extern bool TitanLiveActive();
++#endif
++
+ static void BeginCommandList()
+ {
+@@ -1616,4 +1687,7 @@
+         bool usingIntermediaryTexture = (width != g_swapChain->getWidth()) || (height != g_swapChain->getHeight()) ||
+             Config::XboxColorCorrection || (abs(Config::Brightness - 0.5f) > 0.001f);
++#ifdef UNLEASHED_RECOMP_IOS
++        usingIntermediaryTexture = TitanMetal::needsIntermediate(usingIntermediaryTexture, TitanLiveActive());
++#endif
+
+         if (usingIntermediaryTexture)
+@@ -1848,6 +1922,13 @@
          return false;
      }
  
@@ -514,7 +532,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
  #ifdef UNLEASHED_RECOMP_D3D12
      if (graphicsApiRetry)
      {
-@@ -2216,9 +2289,11 @@
+@@ -2216,9 +2297,11 @@
      g_renderQueue.enqueue(cmd);
  }
  
@@ -526,7 +544,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
      g_tempResources[g_frame].push_back(args.resource);
  }
  
-@@ -2613,6 +2688,8 @@
+@@ -2613,6 +2696,8 @@
      drawList->AddText(font, fontSize, textPos, IM_COL32_WHITE, fmt.c_str());
  }
  
@@ -535,7 +553,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
  static void DrawImGui()
  {
      ImGui_ImplSDL2_NewFrame();
-@@ -2668,6 +2745,7 @@
+@@ -2668,6 +2753,7 @@
      ImGui::End();
  #endif
  
@@ -543,7 +561,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
      AchievementMenu::Draw();
      OptionsMenu::Draw();
      AchievementOverlay::Draw();
-@@ -2681,6 +2759,7 @@
+@@ -2681,6 +2767,7 @@
  
      DrawFPS();
      DrawProfiler();
@@ -551,7 +569,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
      ImGui::Render();
  
      auto drawData = ImGui::GetDrawData();
-@@ -2699,6 +2778,7 @@
+@@ -2699,6 +2786,7 @@
      // Make sure the backbuffer is the current target.
      AddBarrier(g_backBuffer, RenderTextureLayout::COLOR_WRITE);
      FlushBarriers();
@@ -559,7 +577,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
      SetFramebuffer(g_backBuffer, nullptr, false);
  
      auto& commandList = g_commandLists[g_frame];
-@@ -2849,19 +2929,13 @@
+@@ -2849,19 +2937,13 @@
  
  void Video::HandleApplicationBackgroundState(bool isBackgrounded)
  {
@@ -586,7 +604,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
  }
  
  void Video::WaitOnSwapChain()
-@@ -2882,8 +2956,58 @@
+@@ -2882,8 +2964,58 @@
  static bool g_shouldPrecompilePipelines;
  static std::atomic<bool> g_executedCommandList;
  
@@ -645,7 +663,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
      g_readyForCommands = false;
  
      RenderCommand cmd;
-@@ -2904,6 +3028,17 @@
+@@ -2904,6 +3036,17 @@
  
      g_executedCommandList.wait(false);
      g_executedCommandList = false;
@@ -663,7 +681,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
  
      if (g_swapChainValid)
      {
-@@ -2957,10 +3092,29 @@
+@@ -2957,10 +3100,29 @@
  
          if (now < s_next)
          {
@@ -693,7 +711,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
          }
          else
          {
-@@ -2971,6 +3125,132 @@
+@@ -2971,6 +3133,132 @@
      }
  
      g_presentProfiler.Reset();
@@ -826,7 +844,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
  }
  
  void Video::StartPipelinePrecompilation()
-@@ -3092,6 +3372,9 @@
+@@ -3092,6 +3380,9 @@
  
      g_executedCommandList = true;
      g_executedCommandList.notify_one();
@@ -836,7 +854,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
  }
  
  static void ProcBeginCommandList(const RenderCommand& cmd)
-@@ -4288,7 +4571,32 @@
+@@ -4288,7 +4579,32 @@
      auto& pipeline = g_pipelines[hash];
      if (pipeline == nullptr)
      {
@@ -869,7 +887,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
  
  #ifdef ASYNC_PSO_DEBUG
          bool loading = *SWA::SGlobals::ms_IsLoading;
-@@ -4581,11 +4889,21 @@
+@@ -4581,11 +4897,21 @@
  static void ProcAddPipeline(const RenderCommand& cmd)
  {
      auto& args = cmd.addPipeline;
@@ -891,7 +909,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
  #ifdef ASYNC_PSO_DEBUG
          ++g_pipelinesCreatedAsynchronously;
  #endif
-@@ -4595,7 +4913,9 @@
+@@ -4595,7 +4921,9 @@
  #ifdef ASYNC_PSO_DEBUG
          ++g_pipelinesDropped;
  #endif
@@ -901,7 +919,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
      }
  }
  
-@@ -4770,9 +5090,12 @@
+@@ -4770,9 +5098,12 @@
      queue.submit();
  }
  
@@ -914,7 +932,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
  
      SetPrimitiveType(args.primitiveType);
  
-@@ -4796,6 +5119,7 @@
+@@ -4796,6 +5127,7 @@
          commandList->drawIndexedInstanced(indexCount, args.primitiveCount / indexCount, 0, 0, 0);
      else
          commandList->drawInstanced(args.primitiveCount, 1, args.startVertex, 0);
@@ -922,7 +940,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
  }
  
  static void DrawIndexedPrimitive(GuestDevice* device, uint32_t primitiveType, int32_t baseVertexIndex, uint32_t startIndex, uint32_t primCount)
-@@ -4813,8 +5137,12 @@
+@@ -4813,8 +5145,12 @@
      queue.submit();
  }
  
@@ -935,7 +953,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
      const auto& args = cmd.drawIndexedPrimitive;
  
      uint32_t indexCount = CheckInstancing();
-@@ -4825,6 +5153,27 @@
+@@ -4825,6 +5161,27 @@
      FlushRenderStateForRenderThread();
  
      g_commandLists[g_frame]->drawIndexedInstanced(args.primCount, 1, args.startIndex, args.baseVertexIndex, 0);
@@ -963,7 +981,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
  }
  
  static void DrawPrimitiveUP(GuestDevice* device, uint32_t primitiveType, uint32_t primitiveCount, void* vertexStreamZeroData, uint32_t vertexStreamZeroStride)
-@@ -4846,7 +5195,14 @@
+@@ -4846,7 +5203,14 @@
  
  static void ProcDrawPrimitiveUP(const RenderCommand& cmd)
  {
@@ -978,7 +996,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
  
      uint32_t indexCount = CheckInstancing();
      if (indexCount > 0)
-@@ -4883,6 +5239,7 @@
+@@ -4883,6 +5247,7 @@
          g_commandLists[g_frame]->drawIndexedInstanced(indexCount, 1, 0, 0, 0);
      else
          g_commandLists[g_frame]->drawInstanced(args.primitiveCount, 1, 0, 0);
@@ -986,7 +1004,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
  }
  
  static const char* ConvertDeclUsage(uint32_t usage)
-@@ -6385,6 +6742,9 @@
+@@ -6385,6 +6750,9 @@
      XXH64_hash_t pipelineHash;
      PipelineState pipelineState;
      std::shared_ptr<PipelineTaskToken> token;
@@ -996,7 +1014,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
  #ifdef ASYNC_PSO_DEBUG
      std::string pipelineName;
  #endif
-@@ -6393,11 +6753,20 @@
+@@ -6393,11 +6761,20 @@
  static moodycamel::BlockingConcurrentQueue<PipelineStateQueueItem> g_pipelineStateQueue;
  
  static void CompilePipeline(XXH64_hash_t pipelineHash, const PipelineState& pipelineState
@@ -1017,7 +1035,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
      auto pipeline = CreateGraphicsPipeline(pipelineState);
  #ifdef ASYNC_PSO_DEBUG
      pipeline->setName(pipelineName);
-@@ -6407,8 +6776,27 @@
+@@ -6407,8 +6784,27 @@
      RenderCommand cmd;
      cmd.type = RenderCommandType::AddPipeline;
      cmd.addPipeline.hash = pipelineHash;
@@ -1045,7 +1063,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
  }
  
  static void PipelineCompilerThread()
-@@ -6446,6 +6834,9 @@
+@@ -6446,6 +6842,9 @@
  #endif
  
          CompilePipeline(queueItem.pipelineHash, queueItem.pipelineState
@@ -1055,7 +1073,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
  #ifdef ASYNC_PSO_DEBUG
              , queueItem.pipelineName.c_str()
  #endif
-@@ -6493,6 +6884,7 @@
+@@ -6493,6 +6892,7 @@
  
      if (shouldCompile)
      {
@@ -1063,7 +1081,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
          bool loading = *SWA::SGlobals::ms_IsLoading;
          if (!loading && isPrecompiledPipeline)
          {
-@@ -6504,7 +6896,9 @@
+@@ -6504,7 +6904,9 @@
              );
          }
          else
@@ -1074,7 +1092,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
              if (tokenPair.sharedToken == nullptr && tokenPair.token.type != PipelineTaskType::Null)
                  tokenPair.sharedToken = std::make_shared<PipelineTaskToken>(std::move(tokenPair.token));
  
-@@ -6512,10 +6906,35 @@
+@@ -6512,10 +6914,35 @@
              queueItem.pipelineHash = hash;
              queueItem.pipelineState = pipelineState;
              queueItem.token = tokenPair.sharedToken;
@@ -1110,7 +1128,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
          }
      }
  
-@@ -7086,27 +7505,85 @@
+@@ -7086,27 +7513,85 @@
      }
  }
  
@@ -1196,7 +1214,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
  }
  
  // CModelData::CheckMadeAll
-@@ -7273,6 +7750,11 @@
+@@ -7273,6 +7758,11 @@
  
      std::vector<PipelineTask> localPipelineTaskQueue;
      std::unique_ptr<GuestThreadContext> ctx;
@@ -1208,7 +1226,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
  
      while (true)
      {
-@@ -7291,9 +7773,26 @@
+@@ -7291,9 +7781,26 @@
          }
  
          bool allHandled = true;
@@ -1235,7 +1253,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
              switch (type)
              {
              case PipelineTaskType::DatabaseData:
-@@ -7358,6 +7857,21 @@
+@@ -7358,6 +7865,21 @@
                  else
                  {
                      allHandled = false;
@@ -1257,7 +1275,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
                  }
  
                  break;
-@@ -7365,6 +7879,9 @@
+@@ -7365,6 +7887,9 @@
  
              case PipelineTaskType::PrecompilePipelines:
              {
@@ -1267,7 +1285,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
                  // Deliberately leaving the type null to account for the enqueue
                  // call not incrementing the compiling pipeline task counter.
                  PipelineTaskTokenPair tokenPair;
-@@ -7513,11 +8030,54 @@
+@@ -7513,11 +8038,54 @@
                  break;
              }
              }
@@ -1323,7 +1341,7 @@ diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
          std::this_thread::yield();
      }
  }
-@@ -8028,3 +8588,5 @@
+@@ -8028,3 +8596,5 @@
  GUEST_FUNCTION_STUB(sub_82BEA7C0);
  GUEST_FUNCTION_STUB(sub_82BFFF88); // D3DXFilterTexture
  GUEST_FUNCTION_STUB(sub_82BD96D0);

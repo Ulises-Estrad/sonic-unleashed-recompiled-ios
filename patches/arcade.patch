@@ -1,0 +1,3476 @@
+diff --git a/UnleashedRecomp/CMakeLists.txt b/UnleashedRecomp/CMakeLists.txt
+--- a/UnleashedRecomp/CMakeLists.txt
++++ b/UnleashedRecomp/CMakeLists.txt
+@@ -1,4 +1,10 @@
+ project("UnleashedRecomp")
++
++option(
++    UNLEASHED_RECOMP_DAY_STAGE_ARCADE
++    "Build the private day-stage arcade flow"
++    OFF
++)
+ 
+ if(WIN32)
+     option(UNLEASHED_RECOMP_D3D12 "Add D3D12 support for rendering" ON)
+@@ -158,6 +164,7 @@
+ 
+ set(UNLEASHED_RECOMP_PATCHES_CXX_SOURCES
+     "patches/aspect_ratio_patches.cpp"
++    "patches/arcade_selector_patches.cpp"
+     "patches/audio_patches.cpp"
+     "patches/camera_patches.cpp"
+     "patches/CGameModeStageTitle_patches.cpp"
+@@ -179,6 +186,7 @@
+     "ui/achievement_menu.cpp"
+     "ui/achievement_overlay.cpp"
+     "ui/black_bar.cpp"
++    "ui/arcade_country_caption.cpp"
+     "ui/button_guide.cpp"
+     "ui/fader.cpp"
+     "ui/game_window.cpp"
+@@ -256,7 +264,7 @@
+     "sdl_listener.cpp"
+     "stdafx.cpp"
+     "version.cpp"
+-    "apple_utils.mm"
++    "$<$<PLATFORM_ID:Darwin,iOS>:apple_utils.mm>"
+ 
+     ${UNLEASHED_RECOMP_KERNEL_CXX_SOURCES}
+     ${UNLEASHED_RECOMP_LOCALE_CXX_SOURCES}
+@@ -332,15 +340,18 @@
+         OUTPUT_VAR MACOS_BUNDLE_VERSION
+     )
+ 
+-    set(IOS_BUNDLE_VERSION ${MACOS_BUNDLE_VERSION})
++    # Apple bundle versions are numeric. CreateVersionString intentionally adds
++    # a leading "v" for human-readable desktop version strings, which makes the
++    # generated IPA fail validation in sideloading tools.
++    string(REGEX REPLACE "^v" "" IOS_BUNDLE_VERSION "${MACOS_BUNDLE_VERSION}")
+ 
+     if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+         add_executable(UnleashedRecomp MACOSX_BUNDLE ${UNLEASHED_RECOMP_CXX_SOURCES})
+         set_target_properties(UnleashedRecomp PROPERTIES
+-            OUTPUT_NAME "Unleashed Recompiled iOS"
++            OUTPUT_NAME "Sonic Unleashed"
+             MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/res/ios/iOSBundleInfo.plist.in
+             MACOSX_BUNDLE_GUI_IDENTIFIER hedge-dev.UnleashedRecomp.iOS
+-            MACOSX_BUNDLE_BUNDLE_NAME "Unleashed Recompiled"
++            MACOSX_BUNDLE_BUNDLE_NAME "Sonic Unleashed"
+             MACOSX_BUNDLE_BUNDLE_VERSION ${IOS_BUNDLE_VERSION}
+             MACOSX_BUNDLE_SHORT_VERSION_STRING ${IOS_BUNDLE_VERSION}
+             XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
+@@ -428,9 +439,9 @@
+     )
+ endif()
+ 
++
+ find_package(CURL REQUIRED)
+ find_package(zstd CONFIG REQUIRED)
+-
+ if(UNLEASHED_RECOMP_D3D12)
+     find_package(directx-headers CONFIG REQUIRED)
+     find_package(directx12-agility CONFIG REQUIRED)
+@@ -485,8 +496,20 @@
+ )
+ 
+ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
++    # The single merged iOS target still uses the condition-variable based
++    # synchronization backend that was originally introduced for the separate
++    # launcher target. Keep its legacy define enabled until those guards are
++    # renamed upstream.
++    target_compile_definitions(UnleashedRecomp PRIVATE
++        UNLEASHED_RECOMP_IOS
++        UNLEASHED_RECOMP_IOS_LAUNCHER
++    )
+     list(PREPEND UNLEASHED_RECOMP_LINK_LIBS SDL2::SDL2main)
+     list(APPEND UNLEASHED_RECOMP_LINK_LIBS "-framework UniformTypeIdentifiers")
++endif()
++
++if(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    target_compile_definitions(UnleashedRecomp PRIVATE UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
+ endif()
+ 
+ target_link_libraries(UnleashedRecomp PRIVATE ${UNLEASHED_RECOMP_LINK_LIBS})
+@@ -706,3 +729,8 @@
+ BIN2C(TARGET_OBJ UnleashedRecomp SOURCE_FILE "${RESOURCES_SOURCE_PATH}/sounds/sys_actstg_pausedecide.ogg" DEST_FILE "${RESOURCES_OUTPUT_PATH}/sounds/sys_actstg_pausedecide.ogg" ARRAY_NAME "g_sys_actstg_pausedecide")
+ BIN2C(TARGET_OBJ UnleashedRecomp SOURCE_FILE "${RESOURCES_SOURCE_PATH}/sounds/sys_actstg_pausewinclose.ogg" DEST_FILE "${RESOURCES_OUTPUT_PATH}/sounds/sys_actstg_pausewinclose.ogg" ARRAY_NAME "g_sys_actstg_pausewinclose")
+ BIN2C(TARGET_OBJ UnleashedRecomp SOURCE_FILE "${RESOURCES_SOURCE_PATH}/sounds/sys_actstg_pausewinopen.ogg" DEST_FILE "${RESOURCES_OUTPUT_PATH}/sounds/sys_actstg_pausewinopen.ogg" ARRAY_NAME "g_sys_actstg_pausewinopen")
++
++
++if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
++    target_include_directories(UnleashedRecomp PRIVATE "${CMAKE_SOURCE_DIR}/thirdparty/DirectXMath/Inc")
++endif()
+diff --git a/UnleashedRecomp/app.cpp b/UnleashedRecomp/app.cpp
+--- a/UnleashedRecomp/app.cpp
++++ b/UnleashedRecomp/app.cpp
+@@ -7,10 +7,98 @@
+ #include <patches/audio_patches.h>
+ #include <patches/inspire_patches.h>
+ #include <ui/game_window.h>
++#include <ui/options_menu.h>
+ #include <user/config.h>
+ #include <user/paths.h>
+ #include <user/registry.h>
+ 
++#include "tbridge.h"
++
++// The shield's player has a separate automatic flight path and timed health drain.
++// Hold its UpdateParallel and context only. Rendering, the scene clock, particles,
++// music, menus, and the real stage result all stay on their normal update paths.
++extern bool TitanLiveActive();
++PPC_FUNC_IMPL(__imp__sub_8244D650);
++PPC_FUNC(sub_8244D650)
++{
++    if (TitanLiveActive())
++        return;
++    const uint32_t actor = ctx.r3.u32;
++    __imp__sub_8244D650(ctx, base);
++
++    // A last-head hit pauses the shield damage blink with this actor. Its
++    // remaining off ticks can otherwise hide the native Results fly-in.
++    // Restore the model through the player's own visibility setter, leaving
++    // its cached flag, animation clock and skinned renderables in sync.
++    static double entranceEnd = 0.0;
++    if (!TitanOnResults())
++        entranceEnd = 0.0;
++    else
++    {
++        if (!entranceEnd)
++            entranceEnd = App::s_time + 3.0;
++        if (App::s_time < entranceEnd && !PPC_LOAD_U8(actor + 596))
++            GuestToHostFunction<void>(sub_82303398, actor, 1u);
++    }
++}
++PPC_FUNC_IMPL(__imp__sub_8244EF60);
++PPC_FUNC(sub_8244EF60)
++{
++    if (!TitanLiveActive())
++        __imp__sub_8244EF60(ctx, base);
++}
++
++// Preserve the native clock, time-to-points curve and grade thresholds.
++// Practice and full clears share the same time-only result packet.
++// Both the time row and the score conversion read this getter. Only replace
++// it inside the final boss results calculation. All stage clocks keep ticking.
++static thread_local bool readingTitanResult = false;
++PPC_FUNC_IMPL(__imp__sub_823086F8);
++PPC_FUNC(sub_823086F8)
++{
++    if (readingTitanResult && titanFinishTime.load() >= 0)
++    {
++        ctx.f1.f64 = titanFinishTime.load();
++        return;
++    }
++    __imp__sub_823086F8(ctx, base);
++}
++
++PPC_FUNC_IMPL(__imp__sub_8244C1B8);
++PPC_FUNC(sub_8244C1B8)
++{
++    const uint32_t result = TitanOnResults() ? ctx.r4.u32 : 0;
++    if (result)
++    {
++        for (uint32_t offset : {32u, 40u, 44u, 48u})
++            PPC_STORE_U32(result + offset, 0);
++        auto* document = SWA::CGameDocument::GetInstance();
++        if (document && document->m_pMember)
++            GuestToHostFunction<void>(sub_8245FF80, &document->m_pMember->m_ScoreInfo);
++    }
++    readingTitanResult = result != 0;
++    __imp__sub_8244C1B8(ctx, base);
++    readingTitanResult = false;
++    if (result)
++    {
++        // The guest repopulates ring and enemy points even with the time
++        // row mask set. Keep them out of both the packet and recorded grade.
++        const uint32_t timePoints = PPC_LOAD_U32(result + 24);
++        for (uint32_t offset = 28; offset <= 48; offset += 4)
++            PPC_STORE_U32(result + offset, 0);
++        PPC_STORE_U32(result + 56, timePoints);
++        auto *document = SWA::CGameDocument::GetInstance();
++        if (document && document->m_pMember)
++        {
++            const auto &table = document->m_pMember->m_ScoreInfo;
++            const uint32_t levels[] = {table.SRank, table.ARank, table.BRank, table.CRank, table.DRank};
++            uint32_t grade = 0;
++            while (grade < 5 && timePoints < levels[grade]) ++grade;
++            PPC_STORE_U32(result + 60, grade);
++        }
++    }
++}
++
+ void App::Restart(std::vector<std::string> restartArgs)
+ {
+     os::process::StartProcess(os::process::GetExecutablePath(), restartArgs, os::process::GetWorkingDirectory());
+@@ -43,6 +131,20 @@
+ }
+ 
+ static std::thread::id g_mainThreadId = std::this_thread::get_id();
++
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++static bool g_arcadeSelectorOptionsOpen = false;
++
++static bool IsArcadeStageSelector()
++{
++    auto pGameDocument = SWA::CGameDocument::GetInstance();
++    if (!pGameDocument || !pGameDocument->m_pMember)
++        return false;
++
++    const char* stageName = pGameDocument->m_pMember->m_StageName.c_str();
++    return stageName && strcmp(stageName, "SelectStage") == 0;
++}
++#endif
+ 
+ // SWA::CApplication::Update
+ PPC_FUNC_IMPL(__imp__sub_822C1130);
+@@ -71,6 +173,8 @@
+         SDL_PumpEvents();
+         SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+         GameWindow::Update();
++        // Only the final-boss director is held. The arena and its emitters keep game time.
++        CheckTitan();
+     }
+ 
+     AudioPatches::Update(App::s_deltaTime);
+@@ -92,6 +196,43 @@
+     if (Config::EnableStageCollisionDebugView)
+         *SWA::SGlobals::ms_IsCollisionRender = true;
+ 
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    // The retail debug selector has no options shortcut. Give Start/Options the
++    // same options overlay used by the title screen and suppress selector input
++    // while that overlay is open.
++    if (IsArcadeStageSelector())
++    {
++        if (auto pInputState = SWA::CInputState::GetInstance())
++        {
++            auto& padState = const_cast<SWA::SPadState&>(pInputState->GetPadState());
++            if (!OptionsMenu::s_isVisible && padState.IsTapped(SWA::eKeyState_Start))
++            {
++                OptionsMenu::Open();
++                g_arcadeSelectorOptionsOpen = true;
++            }
++
++            if (OptionsMenu::s_isVisible && g_arcadeSelectorOptionsOpen)
++            {
++                const SWA::SPadState savedPadState = padState;
++                if (OptionsMenu::CanClose() && padState.IsTapped(SWA::eKeyState_B))
++                {
++                    OptionsMenu::Close();
++                    g_arcadeSelectorOptionsOpen = false;
++                }
++
++                padState = {};
++                __imp__sub_822C1130(ctx, base);
++                padState = savedPadState;
++                return;
++            }
++        }
++    }
++    else if (!OptionsMenu::s_isVisible)
++    {
++        g_arcadeSelectorOptionsOpen = false;
++    }
++#endif
++
+     __imp__sub_822C1130(ctx, base);
+ }
+ 
+diff --git a/UnleashedRecomp/apple_utils.h b/UnleashedRecomp/apple_utils.h
+--- a/UnleashedRecomp/apple_utils.h
++++ b/UnleashedRecomp/apple_utils.h
+@@ -7,6 +7,10 @@
+ /// Get the user data directory (Documents folder on iOS, ~/Documents on macOS)
+ /// Returns absolute path suitable for user-editable files like saves and mods
+ std::filesystem::path GetUserDataDirectory();
++
++/// Get the main application bundle's resource directory.
++/// On iOS this is the read-only .app root used for bundled game data.
++std::filesystem::path GetBundleResourceDirectory();
+ 
+ /// Get the application support directory (Library/Application Support)
+ /// Returns absolute path suitable for app configuration and preferences
+diff --git a/UnleashedRecomp/apple_utils.mm b/UnleashedRecomp/apple_utils.mm
+--- a/UnleashedRecomp/apple_utils.mm
++++ b/UnleashedRecomp/apple_utils.mm
+@@ -11,6 +11,18 @@
+ #include "apple_utils.h"
+ 
+ namespace apple {
++
++std::filesystem::path GetBundleResourceDirectory() {
++  @try {
++    NSString *resourcePath = [[NSBundle mainBundle] resourcePath];
++    if (resourcePath != nil) {
++      return std::filesystem::path([resourcePath UTF8String]);
++    }
++  } @catch (NSException *exception) {
++  }
++
++  return std::filesystem::path();
++}
+ 
+ std::filesystem::path GetUserDataDirectory() {
+   NSArray *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,
+diff --git a/UnleashedRecomp/apu/driver/sdl2_driver.cpp b/UnleashedRecomp/apu/driver/sdl2_driver.cpp
+--- a/UnleashedRecomp/apu/driver/sdl2_driver.cpp
++++ b/UnleashedRecomp/apu/driver/sdl2_driver.cpp
+@@ -107,6 +107,18 @@
+     CreateAudioThread();
+ }
+ 
++extern void MixTitanAudio(float *buffer, unsigned frames, unsigned channels);
++template<size_t Samples>
++static void SubmitStageAudio(std::array<float, Samples> &audioFrames)
++{
++    constexpr unsigned channels = Samples / XAUDIO_NUM_SAMPLES;
++    MixTitanAudio(audioFrames.data(), XAUDIO_NUM_SAMPLES, channels);
++    const float volume = Config::MasterVolume;
++    for (auto &sample : audioFrames)
++        sample *= volume;
++    SDL_QueueAudio(g_audioDevice, audioFrames.data(), sizeof(audioFrames));
++}
++
+ void XAudioSubmitFrame(void* samples)
+ {
+     auto floatSamples = reinterpret_cast<be<float>*>(samples);
+@@ -131,11 +143,11 @@
+             float ch4 = floatSamples[4 * XAUDIO_NUM_SAMPLES + i];
+             float ch5 = floatSamples[5 * XAUDIO_NUM_SAMPLES + i];
+ 
+-            audioFrames[i * 2 + 0] = (ch0 + ch2 * 0.75f + ch4) * Config::MasterVolume;
+-            audioFrames[i * 2 + 1] = (ch1 + ch2 * 0.75f + ch5) * Config::MasterVolume;
++            audioFrames[i * 2 + 0] = ch0 + ch2 * 0.75f + ch4;
++            audioFrames[i * 2 + 1] = ch1 + ch2 * 0.75f + ch5;
+         }
+ 
+-        SDL_QueueAudio(g_audioDevice, &audioFrames, sizeof(audioFrames));
++        SubmitStageAudio(audioFrames);
+     }
+     else
+     {
+@@ -144,9 +156,10 @@
+         for (size_t i = 0; i < XAUDIO_NUM_SAMPLES; i++)
+         {
+             for (size_t j = 0; j < XAUDIO_NUM_CHANNELS; j++)
+-                audioFrames[i * XAUDIO_NUM_CHANNELS + j] = floatSamples[j * XAUDIO_NUM_SAMPLES + i] * Config::MasterVolume;
++                audioFrames[i * XAUDIO_NUM_CHANNELS + j] = floatSamples[j * XAUDIO_NUM_SAMPLES + i];
+         }
+ 
+-        SDL_QueueAudio(g_audioDevice, &audioFrames, sizeof(audioFrames));
++        SubmitStageAudio(audioFrames);
+     }
+ }
++
+diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
+--- a/UnleashedRecomp/gpu/video.cpp
++++ b/UnleashedRecomp/gpu/video.cpp
+@@ -33,6 +33,17 @@
+ #include <sdl_listener.h>
+ #include <xxHashMap.h>
+ #include <os/process.h>
++#ifdef UNLEASHED_RECOMP_IOS
++#include <user/paths.h>
++#include <objc/message.h>
++#include <objc/runtime.h>
++#include <mach/mach.h>
++#include <time.h>
++#include "pipeline_retry_policy.h"
++#include "frame_limiter_policy.h"
++#include "performance_experiments.h"
++#include "shader_warmup_tracker.h"
++#endif
+ 
+ #if defined(ASYNC_PSO_DEBUG) || defined(PSO_CACHING)
+ #include <magic_enum/magic_enum.hpp>
+@@ -430,6 +441,51 @@
+ static std::atomic<uint32_t> g_compilingPipelineTaskCount;
+ static std::atomic<uint32_t> g_pendingPipelineTaskCount;
+ 
++#ifdef UNLEASHED_RECOMP_IOS
++// Diagnostic counters never participate in renderer synchronization. Copy
++// unresolved guest data on its consumer thread, not on UIKit's main thread.
++static std::atomic<uint64_t> g_diagnosticPresentStarted;
++static std::atomic<uint64_t> g_diagnosticPresentCompleted;
++static std::atomic<uint64_t> g_diagnosticCommandListsCompleted;
++static std::atomic<uint64_t> g_diagnosticPipelineQueued;
++static std::atomic<uint64_t> g_diagnosticPipelineStarted;
++static std::atomic<uint64_t> g_diagnosticPipelineCompleted;
++static std::atomic<uint32_t> g_diagnosticPipelineActive;
++static std::atomic<uint64_t> g_diagnosticExitLoadingEntered;
++static std::atomic<uint32_t> g_diagnosticExitLoadingActive;
++// Embedded producer task plus all background pipeline publications. Database
++// producers additionally use their existing readiness/count tokens unchanged.
++static ShaderWarmupTracker g_pipelinePublicationWarmup;
++static std::atomic<uint64_t> g_shaderRenderMisses;
++static std::atomic<uint64_t> g_shaderRenderMissNs;
++static std::atomic<uint64_t> g_shaderLoadingMisses;
++static std::atomic<uint64_t> g_shaderForegroundMisses;
++static std::atomic<uint64_t> g_shaderMissesOver16Ms;
++static std::atomic<uint64_t> g_shaderBackgroundCompiles;
++static std::atomic<uint64_t> g_shaderBackgroundCompileNs;
++static std::mutex g_loadingDiagnosticMutex;
++static std::string g_unresolvedPipelineDiagnostic;
++static uint32_t g_unresolvedPipelineDiagnosticCount;
++static std::chrono::steady_clock::time_point g_unresolvedPipelineDiagnosticTime;
++struct RetryDiagnosticSnapshot
++{
++    uint64_t passes = 0, stalled = 0, backoffs = 0;
++    double threadCpuMs = 0.0;
++    bool cpuValid = false, valid = false;
++    std::chrono::steady_clock::time_point updated;
++};
++static std::mutex g_retryDiagnosticMutex;
++static RetryDiagnosticSnapshot g_retryDiagnosticSnapshot;
++
++struct LimiterDiagnosticTotals
++{
++    uint64_t sleepNs = 0, yieldNs = 0, waitFrames = 0, overshootNs = 0;
++    uint64_t windowMaxOvershootNs = 0;
++};
++// Present-thread-owned: these counters are not renderer synchronization.
++static LimiterDiagnosticTotals g_limiterDiagnosticTotals;
++#endif
++
+ enum class PipelineTaskType
+ {
+     Null,
+@@ -449,6 +505,9 @@
+ 
+ static void EnqueuePipelineTask(PipelineTaskType type, const boost::shared_ptr<Hedgehog::Database::CDatabaseData>& databaseData)
+ {
++#ifdef UNLEASHED_RECOMP_IOS
++    ShaderWarmupTicket prewarmTask(type == PipelineTaskType::PrecompilePipelines ? &g_pipelinePublicationWarmup : nullptr);
++#endif
+     // Precompiled pipelines deliberately do not increment
+     // this counter to overlap the compilation with intro logos.
+     if (type != PipelineTaskType::PrecompilePipelines)
+@@ -461,6 +520,9 @@
+ 
+     if ((++g_pendingPipelineTaskCount) == 1)
+         g_pendingPipelineTaskCount.notify_one();
++#ifdef UNLEASHED_RECOMP_IOS
++    prewarmTask.Detach(); // PipelineTaskConsumerThread owns the parent acknowledgement.
++#endif
+ }
+ 
+ static const PipelineState g_pipelineStateCache[] =
+@@ -766,6 +828,7 @@
+ static std::thread::id g_presentThreadId = std::this_thread::get_id();
+ static std::atomic<bool> g_readyForCommands;
+ static std::atomic<bool> g_appSuspended = false;
++static std::atomic<bool> g_lifecycleSwapChainReset = false;
+ 
+ PPC_FUNC_IMPL(__imp__sub_824ECA00);
+ PPC_FUNC(sub_824ECA00)
+@@ -982,6 +1045,9 @@
+         {
+             XXH64_hash_t hash;
+             RenderPipeline* pipeline;
++#ifdef UNLEASHED_RECOMP_IOS
++            bool warmupCompletion;
++#endif
+         } addPipeline;
+ 
+         struct
+@@ -1848,6 +1914,13 @@
+         return false;
+     }
+ 
++#ifdef UNLEASHED_RECOMP_IOS
++    // Configure before LoadEmbeddedResources creates application shaders/PSOs.
++    // The backend degrades to ordinary compilation if persistence is unavailable.
++    g_device->configurePipelineCache((GetUserPath() / "ShaderCache").string(),
++        IOSPerformance::BundleString(CFSTR("PerformanceLabSourceSHA")) + "-shader-v1");
++#endif
++
+ #ifdef UNLEASHED_RECOMP_D3D12
+     if (graphicsApiRetry)
+     {
+@@ -2216,9 +2289,11 @@
+     g_renderQueue.enqueue(cmd);
+ }
+ 
++namespace TitanNative { void ForgetPlayerResource(GuestResource*); }
+ static void ProcDestructResource(const RenderCommand& cmd)
+ {
+     const auto& args = cmd.destructResource;
++    TitanNative::ForgetPlayerResource(args.resource);
+     g_tempResources[g_frame].push_back(args.resource);
+ }
+ 
+@@ -2613,6 +2688,8 @@
+     drawList->AddText(font, fontSize, textPos, IM_COL32_WHITE, fmt.c_str());
+ }
+ 
++#include <ui/arcade_country_caption.h>
++namespace TitanNative{ void Paint(); void Render(); void BeforeHUD(); }
+ static void DrawImGui()
+ {
+     ImGui_ImplSDL2_NewFrame();
+@@ -2668,6 +2745,7 @@
+     ImGui::End();
+ #endif
+ 
++    ArcadeCountryCaption::Draw();
+     AchievementMenu::Draw();
+     OptionsMenu::Draw();
+     AchievementOverlay::Draw();
+@@ -2681,6 +2759,7 @@
+ 
+     DrawFPS();
+     DrawProfiler();
++    TitanNative::Paint();
+     ImGui::Render();
+ 
+     auto drawData = ImGui::GetDrawData();
+@@ -2699,6 +2778,7 @@
+     // Make sure the backbuffer is the current target.
+     AddBarrier(g_backBuffer, RenderTextureLayout::COLOR_WRITE);
+     FlushBarriers();
++    TitanNative::Render();
+     SetFramebuffer(g_backBuffer, nullptr, false);
+ 
+     auto& commandList = g_commandLists[g_frame];
+@@ -2849,19 +2929,13 @@
+ 
+ void Video::HandleApplicationBackgroundState(bool isBackgrounded)
+ {
+-    if (isBackgrounded)
+-    {
+-        g_appSuspended.store(true, std::memory_order_release);
+-        g_readyForCommands.store(false, std::memory_order_release);
+-        g_pendingWaitOnSwapChain = false;
+-        g_swapChainValid = false;
+-        g_dirtyStates.viewport = true;
+-
+-        Video::WaitForGPU();
+-    } else {
+-        g_appSuspended.store(false, std::memory_order_release);
+-        g_appSuspended.notify_all();
+-    }
++    // SDL invokes this on the UIKit/event thread. It must not reset the guest /
++    // render handshake or reuse command list 0 while the render thread owns it.
++    if (isBackgrounded) g_lifecycleSwapChainReset.store(true, std::memory_order_release);
++    g_appSuspended.store(isBackgrounded, std::memory_order_release);
++    if (!isBackgrounded) g_appSuspended.notify_all();
++    LOGFN("iOS lifecycle: {} (GPU work deferred to frame boundary)",
++          isBackgrounded ? "background" : "foreground");
+ }
+ 
+ void Video::WaitOnSwapChain()
+@@ -2882,8 +2956,58 @@
+ static bool g_shouldPrecompilePipelines;
+ static std::atomic<bool> g_executedCommandList;
+ 
++void Video::ReportLoadingDiagnostics()
++{
++#ifdef UNLEASHED_RECOMP_IOS
++    // Called by the main event loop; no guest pointers or render-owned frame
++    // state are read here. Even a stopped guest therefore leaves evidence.
++    using Clock = std::chrono::steady_clock;
++    static std::atomic<int64_t> nextReportMs;
++    const auto now = Clock::now();
++    const auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
++        now.time_since_epoch()).count();
++    int64_t expectedReportMs = nextReportMs.load(std::memory_order_relaxed);
++    if (nowMs < expectedReportMs || !nextReportMs.compare_exchange_strong(
++        expectedReportMs, nowMs + 5000, std::memory_order_relaxed))
++        return;
++
++    std::string unresolved;
++    uint32_t unresolvedCount;
++    int64_t sampleAgeMs = -1;
++    {
++        std::lock_guard lock(g_loadingDiagnosticMutex);
++        unresolved = g_unresolvedPipelineDiagnostic;
++        unresolvedCount = g_unresolvedPipelineDiagnosticCount;
++        if (g_unresolvedPipelineDiagnosticTime != Clock::time_point{})
++            sampleAgeMs = std::chrono::duration_cast<std::chrono::milliseconds>(
++                now - g_unresolvedPipelineDiagnosticTime).count();
++    }
++
++    LOGFN("IOS-LOADING progress present={}/{} commandLists={} pendingTasks={} compilingTasks={} pipelineQueued={} pipelineStarted={} pipelineCompleted={} pipelineActive={} exitLoading={}/{} commandsReady={} executed={} suspended={} unresolved={} sampleAgeMs={}",
++        g_diagnosticPresentCompleted.load(std::memory_order_relaxed),
++        g_diagnosticPresentStarted.load(std::memory_order_relaxed),
++        g_diagnosticCommandListsCompleted.load(std::memory_order_relaxed),
++        g_pendingPipelineTaskCount.load(std::memory_order_relaxed),
++        g_compilingPipelineTaskCount.load(std::memory_order_relaxed),
++        g_diagnosticPipelineQueued.load(std::memory_order_relaxed),
++        g_diagnosticPipelineStarted.load(std::memory_order_relaxed),
++        g_diagnosticPipelineCompleted.load(std::memory_order_relaxed),
++        g_diagnosticPipelineActive.load(std::memory_order_relaxed),
++        g_diagnosticExitLoadingEntered.load(std::memory_order_relaxed),
++        g_diagnosticExitLoadingActive.load(std::memory_order_relaxed),
++        g_readyForCommands.load(std::memory_order_relaxed),
++        g_executedCommandList.load(std::memory_order_relaxed),
++        g_appSuspended.load(std::memory_order_relaxed), unresolvedCount, sampleAgeMs);
++    if (!unresolved.empty())
++        LOGFN("IOS-LOADING unresolved (up to 8 names): {}", unresolved);
++#endif
++}
++
+ void Video::Present()
+ {
++#ifdef UNLEASHED_RECOMP_IOS
++    g_diagnosticPresentStarted.fetch_add(1, std::memory_order_relaxed);
++#endif
+     g_readyForCommands = false;
+ 
+     RenderCommand cmd;
+@@ -2904,6 +3028,17 @@
+ 
+     g_executedCommandList.wait(false);
+     g_executedCommandList = false;
++
++    // The render thread has submitted this frame and is awaiting BeginCommandList.
++    // Pause and retire the old drawable here, with no competing GPU-list writer.
++    while (g_appSuspended.load(std::memory_order_acquire))
++        g_appSuspended.wait(true, std::memory_order_acquire);
++    if (g_lifecycleSwapChainReset.exchange(false, std::memory_order_acq_rel))
++    {
++        g_pendingWaitOnSwapChain = false;
++        g_swapChainValid = false;
++        LOGN("iOS lifecycle: rebuilding drawable at safe frame boundary");
++    }
+ 
+     if (g_swapChainValid)
+     {
+@@ -2957,10 +3092,29 @@
+ 
+         if (now < s_next)
+         {
++#ifdef UNLEASHED_RECOMP_IOS
++            const auto waitStarted = now;
++            const auto remainingNs = std::chrono::duration_cast<std::chrono::nanoseconds>(s_next - now).count();
++            const auto sleepNs = FrameLimiterSleepNanoseconds(IOSPerformance::GetConfig().limiterSleep, remainingNs);
++            if (sleepNs > 0)
++                std::this_thread::sleep_for(std::chrono::nanoseconds(sleepNs));
++            const auto sleepEnded = std::chrono::steady_clock::now();
++#else
+             std::this_thread::sleep_for(std::chrono::floor<std::chrono::milliseconds>(s_next - now - 2ms));
++#endif
+ 
+             while ((now = std::chrono::steady_clock::now()) < s_next)
+                 std::this_thread::yield();
++#ifdef UNLEASHED_RECOMP_IOS
++            const auto actualSleepNs = std::chrono::duration_cast<std::chrono::nanoseconds>(sleepEnded - waitStarted).count();
++            const auto actualYieldNs = std::chrono::duration_cast<std::chrono::nanoseconds>(now - sleepEnded).count();
++            const auto overshootNs = std::chrono::duration_cast<std::chrono::nanoseconds>(now - s_next).count();
++            g_limiterDiagnosticTotals.sleepNs += sleepNs > 0 ? actualSleepNs : 0;
++            g_limiterDiagnosticTotals.yieldNs += actualYieldNs;
++            ++g_limiterDiagnosticTotals.waitFrames;
++            g_limiterDiagnosticTotals.overshootNs += overshootNs;
++            g_limiterDiagnosticTotals.windowMaxOvershootNs = std::max(g_limiterDiagnosticTotals.windowMaxOvershootNs, uint64_t(overshootNs));
++#endif
+         }
+         else
+         {
+@@ -2971,6 +3125,132 @@
+     }
+ 
+     g_presentProfiler.Reset();
++#ifdef UNLEASHED_RECOMP_IOS
++    // Always collected in this experiment pack so every profile has identical
++    // instrumentation. These measurements never alter rendering or gameplay.
++    // Atomic profiler samples are observational and may refer to adjacent frames.
++    {
++        static auto reportStart = std::chrono::steady_clock::now();
++        static uint64_t samples = 0;
++        static double sums[6]{};
++        const double values[] = { g_presentProfiler.value.load(), g_updateDirectorProfiler.value.load(),
++            g_renderDirectorProfiler.value.load(), g_frameFenceProfiler.value.load(),
++            g_presentWaitProfiler.value.load(), g_swapChainAcquireProfiler.value.load() };
++        for (size_t i = 0; i < 6; ++i)
++            sums[i] += values[i];
++        ++samples;
++        const auto now = std::chrono::steady_clock::now();
++        const double elapsed = std::chrono::duration<double>(now - reportStart).count();
++        if (elapsed >= 1.0)
++        {
++            // Public NSProcessInfo thermalState API, queried once per report.
++            const auto sendObject = reinterpret_cast<id (*)(id, SEL)>(objc_msgSend);
++            const auto sendInteger = reinterpret_cast<long (*)(id, SEL)>(objc_msgSend);
++            const id processInfo = sendObject(reinterpret_cast<id>(objc_getClass("NSProcessInfo")), sel_registerName("processInfo"));
++            const long thermal = sendInteger(processInfo, sel_registerName("thermalState"));
++            task_vm_info_data_t vm{};
++            mach_msg_type_number_t vmCount = TASK_VM_INFO_COUNT;
++            const bool memoryValid = task_info(mach_task_self(), TASK_VM_INFO,
++                reinterpret_cast<task_info_t>(&vm), &vmCount) == KERN_SUCCESS;
++            LOGFN("IOS-PERF v1 frames={} elapsed_s={} present_ms={} update_ms={} render_ms={} fence_ms={} present_wait_ms={} acquire_ms={} thermal={} footprint_bytes={} memory_valid={} resolution={} fps_limit={} pipeline_active={}",
++                samples, elapsed, sums[0] / samples, sums[1] / samples, sums[2] / samples,
++                sums[3] / samples, sums[4] / samples, sums[5] / samples, thermal,
++                memoryValid ? vm.phys_footprint : 0, memoryValid, static_cast<float>(Config::ResolutionScale), static_cast<int>(Config::FPS),
++                g_diagnosticPipelineActive.load(std::memory_order_relaxed));
++            std::fill(std::begin(sums), std::end(sums), 0.0);
++            samples = 0;
++            reportStart = now;
++        }
++    }
++    {
++        static auto reportStart = std::chrono::steady_clock::now();
++        static auto previousPresent = reportStart;
++        static bool havePreviousPresent = false;
++        static FrameIntervalHistogram intervals;
++        static double gpuTimestampSum = 0.0;
++        static uint64_t epochStart = IOSPerformance::GetStageEpoch();
++        static bool loadingSeen = false;
++        static bool pausedSeen = false;
++        const auto now = std::chrono::steady_clock::now();
++        loadingSeen |= IOSPerformance::IsLoading();
++        pausedSeen |= IOSPerformance::IsPaused();
++        if (havePreviousPresent)
++        {
++            intervals.Add(std::chrono::duration_cast<std::chrono::nanoseconds>(now - previousPresent).count());
++            // This is the latest asynchronous GPU timestamp sample, not a
++            // GPU/CPU interval pairing and not a GPU utilization percentage.
++            gpuTimestampSum += g_gpuFrameProfiler.value.load();
++        }
++        previousPresent = now;
++        havePreviousPresent = true;
++        const double elapsed = std::chrono::duration<double>(now - reportStart).count();
++        if (elapsed >= 5.0 && intervals.count != 0)
++        {
++            const uint64_t epochEnd = IOSPerformance::GetStageEpoch();
++            timespec processCpu{}, presentThreadCpu{};
++            const bool processCpuValid = clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &processCpu) == 0;
++            const bool presentThreadCpuValid = clock_gettime(CLOCK_THREAD_CPUTIME_ID, &presentThreadCpu) == 0;
++            const auto sendObject = reinterpret_cast<id (*)(id, SEL)>(objc_msgSend);
++            const auto sendInteger = reinterpret_cast<long (*)(id, SEL)>(objc_msgSend);
++            const id processInfo = sendObject(reinterpret_cast<id>(objc_getClass("NSProcessInfo")), sel_registerName("processInfo"));
++            const long thermal = sendInteger(processInfo, sel_registerName("thermalState"));
++            task_vm_info_data_t vm{};
++            mach_msg_type_number_t vmCount = TASK_VM_INFO_COUNT;
++            const bool memoryValid = task_info(mach_task_self(), TASK_VM_INFO,
++                reinterpret_cast<task_info_t>(&vm), &vmCount) == KERN_SUCCESS;
++            IOSPerformance::Record(fmt::format(
++                "IOS-EXPERIMENT-FRAME v1 frames={} elapsed_s={} frame_mean_ms={} frame_p50_ms={} frame_p95_ms={} frame_p99_ms={} frame_max_ms={} over33ms={} over50ms={} over1000ms={} percentile_bucket_ms=0.5 limiter_sleep_ms={} limiter_yield_ms={} limiter_wait_frames={} limiter_overshoot_ms={} limiter_max_overshoot_ms={} process_cpu_ms={} process_cpu_valid={} present_thread_cpu_ms={} present_thread_cpu_valid={} gpu_timestamp_ms={} gpu_timestamp_async=true thermal={} footprint_bytes={} memory_valid={} resolution={} fps_limit={} aa={} transparency_aa={} shadow_resolution={} gi_filter={} motion_blur={} epoch_start={} epoch_end={} mixed_stage={} loading_seen={} paused_seen={}",
++                intervals.count, elapsed, double(intervals.sumNs) / double(intervals.count) / 1000000.0,
++                intervals.PercentileMs(50), intervals.PercentileMs(95), intervals.PercentileMs(99), double(intervals.maxNs) / 1000000.0,
++                intervals.over33ms, intervals.over50ms, intervals.over1000ms,
++                double(g_limiterDiagnosticTotals.sleepNs) / 1000000.0,
++                double(g_limiterDiagnosticTotals.yieldNs) / 1000000.0, g_limiterDiagnosticTotals.waitFrames,
++                double(g_limiterDiagnosticTotals.overshootNs) / 1000000.0,
++                double(g_limiterDiagnosticTotals.windowMaxOvershootNs) / 1000000.0,
++                double(processCpu.tv_sec) * 1000.0 + double(processCpu.tv_nsec) / 1000000.0, processCpuValid,
++                double(presentThreadCpu.tv_sec) * 1000.0 + double(presentThreadCpu.tv_nsec) / 1000000.0, presentThreadCpuValid,
++                gpuTimestampSum / double(intervals.count), thermal, memoryValid ? vm.phys_footprint : 0, memoryValid,
++                static_cast<float>(Config::ResolutionScale), static_cast<int>(Config::FPS),
++                static_cast<int>(Config::AntiAliasing.Value), static_cast<bool>(Config::TransparencyAntiAliasing),
++                static_cast<int>(Config::ShadowResolution.Value), static_cast<int>(Config::GITextureFiltering.Value),
++                static_cast<int>(Config::MotionBlur.Value), epochStart, epochEnd, epochStart != epochEnd, loadingSeen, pausedSeen));
++
++            RetryDiagnosticSnapshot retry;
++            {
++                std::lock_guard lock(g_retryDiagnosticMutex);
++                retry = g_retryDiagnosticSnapshot;
++            }
++            IOSPerformance::Record(fmt::format(
++                "IOS-RETRY-SNAPSHOT v1 enabled={} passes={} stalled={} backoffs={} thread_cpu_ms={} cpu_valid={} snapshot_valid={} pending={} sample_age_ms={}",
++                IOSPerformance::GetConfig().retryBackoff, retry.passes, retry.stalled, retry.backoffs,
++                retry.threadCpuMs, retry.cpuValid, retry.valid,
++                g_pendingPipelineTaskCount.load(std::memory_order_relaxed),
++                retry.valid ? std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - retry.updated).count() : -1.0));
++            IOSPerformance::ReportBackendCounters();
++            IOSPerformance::Record(fmt::format(
++                "IOS-SHADER-SUMMARY v1 render_misses={} render_compile_ms={} loading_misses={} nonloading_foreground_misses={} render_over16ms={} background_compiles={} background_compile_ms={} prewarm_outstanding={}",
++                g_shaderRenderMisses.load(std::memory_order_relaxed),
++                double(g_shaderRenderMissNs.load(std::memory_order_relaxed)) / 1000000.0,
++                g_shaderLoadingMisses.load(std::memory_order_relaxed),
++                g_shaderForegroundMisses.load(std::memory_order_relaxed),
++                g_shaderMissesOver16Ms.load(std::memory_order_relaxed),
++                g_shaderBackgroundCompiles.load(std::memory_order_relaxed),
++                double(g_shaderBackgroundCompileNs.load(std::memory_order_relaxed)) / 1000000.0,
++                g_pipelinePublicationWarmup.Outstanding()));
++            const auto shaderCacheStatus = g_device->getPipelineCacheStatus();
++            if (!shaderCacheStatus.empty())
++                IOSPerformance::Record(shaderCacheStatus);
++            intervals = {};
++            gpuTimestampSum = 0.0;
++            g_limiterDiagnosticTotals.windowMaxOvershootNs = 0;
++            reportStart = now;
++            epochStart = epochEnd;
++            loadingSeen = false;
++            pausedSeen = false;
++        }
++    }
++    g_diagnosticPresentCompleted.fetch_add(1, std::memory_order_relaxed);
++#endif
+ }
+ 
+ void Video::StartPipelinePrecompilation()
+@@ -3092,6 +3372,9 @@
+ 
+     g_executedCommandList = true;
+     g_executedCommandList.notify_one();
++#ifdef UNLEASHED_RECOMP_IOS
++    g_diagnosticCommandListsCompleted.fetch_add(1, std::memory_order_relaxed);
++#endif
+ }
+ 
+ static void ProcBeginCommandList(const RenderCommand& cmd)
+@@ -4288,7 +4571,32 @@
+     auto& pipeline = g_pipelines[hash];
+     if (pipeline == nullptr)
+     {
++#ifdef UNLEASHED_RECOMP_IOS
++        const auto compileStart = std::chrono::steady_clock::now();
++        const bool compilingWhileLoading = IOSPerformance::IsLoading();
++        const bool compilingWhilePaused = IOSPerformance::IsPaused();
++        const bool compilingWhileSuspended = IOSPerformance::IsSuspended();
++#endif
+         pipeline = CreateGraphicsPipeline(pipelineState);
++#ifdef UNLEASHED_RECOMP_IOS
++        const uint64_t compileNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
++            std::chrono::steady_clock::now() - compileStart).count();
++        const uint64_t ordinal = g_shaderRenderMisses.fetch_add(1, std::memory_order_relaxed) + 1;
++        g_shaderRenderMissNs.fetch_add(compileNs, std::memory_order_relaxed);
++        if (compilingWhileLoading)
++            g_shaderLoadingMisses.fetch_add(1, std::memory_order_relaxed);
++        else if (!compilingWhilePaused && !compilingWhileSuspended)
++            g_shaderForegroundMisses.fetch_add(1, std::memory_order_relaxed);
++        if (compileNs > 16000000)
++            g_shaderMissesOver16Ms.fetch_add(1, std::memory_order_relaxed);
++        // Bound per-pipeline records; cumulative summaries continue for the session.
++        if (ordinal <= 128 || (ordinal <= 512 && compileNs > 50000000))
++            IOSPerformance::Record(fmt::format(
++                "IOS-SHADER-FALLBACK v1 hash={:016X} ordinal={} thread=render compile_ms={} loading_at_start={} paused_at_start={} suspended_at_start={} wrapper_created={} prewarm_outstanding={}",
++                hash, ordinal, double(compileNs) / 1000000.0, compilingWhileLoading,
++                compilingWhilePaused, compilingWhileSuspended, pipeline != nullptr,
++                g_pipelinePublicationWarmup.Outstanding()));
++#endif
+ 
+ #ifdef ASYNC_PSO_DEBUG
+         bool loading = *SWA::SGlobals::ms_IsLoading;
+@@ -4581,11 +4889,21 @@
+ static void ProcAddPipeline(const RenderCommand& cmd)
+ {
+     auto& args = cmd.addPipeline;
++#ifdef UNLEASHED_RECOMP_IOS
++    // The render thread never waits for a compiler. It acknowledges only after
++    // insertion or duplicate disposal, so the loading gate also covers publication.
++    auto prewarmPublication = ShaderWarmupTicket::Adopt(args.warmupCompletion ? &g_pipelinePublicationWarmup : nullptr);
++    std::unique_ptr<RenderPipeline> incomingPipeline(args.pipeline);
++#endif
+     auto& pipeline = g_pipelines[args.hash];
+ 
+     if (pipeline == nullptr)
+     {
++#ifdef UNLEASHED_RECOMP_IOS
++        pipeline = std::move(incomingPipeline);
++#else
+         pipeline = std::unique_ptr<RenderPipeline>(args.pipeline);
++#endif
+ #ifdef ASYNC_PSO_DEBUG
+         ++g_pipelinesCreatedAsynchronously;
+ #endif
+@@ -4595,7 +4913,9 @@
+ #ifdef ASYNC_PSO_DEBUG
+         ++g_pipelinesDropped;
+ #endif
++#ifndef UNLEASHED_RECOMP_IOS
+         delete args.pipeline;
++#endif
+     }
+ }
+ 
+@@ -4770,9 +5090,12 @@
+     queue.submit();
+ }
+ 
++namespace TitanNative {bool Bind(unsigned count,const uint8_t* vertices=nullptr,unsigned stride=0,unsigned verticesInBatch=0);void Restore();}
+ static void ProcDrawPrimitive(const RenderCommand& cmd)
+ {
++
+     const auto& args = cmd.drawPrimitive;
++    if (args.primitiveCount>6 && TitanNative::Bind(0)) return;
+ 
+     SetPrimitiveType(args.primitiveType);
+ 
+@@ -4796,6 +5119,7 @@
+         commandList->drawIndexedInstanced(indexCount, args.primitiveCount / indexCount, 0, 0, 0);
+     else
+         commandList->drawInstanced(args.primitiveCount, 1, args.startVertex, 0);
++    TitanNative::Restore();
+ }
+ 
+ static void DrawIndexedPrimitive(GuestDevice* device, uint32_t primitiveType, int32_t baseVertexIndex, uint32_t startIndex, uint32_t primCount)
+@@ -4813,8 +5137,12 @@
+     queue.submit();
+ }
+ 
++
++namespace TitanNative { bool MaintainPlayer(const RenderCommand&); bool MirrorShell(); bool NextStageRock(); }
+ static void ProcDrawIndexedPrimitive(const RenderCommand& cmd)
+ {
++    if (TitanNative::MaintainPlayer(cmd)) return;
++    if (TitanNative::Bind(cmd.drawIndexedPrimitive.primCount)) return;
+     const auto& args = cmd.drawIndexedPrimitive;
+ 
+     uint32_t indexCount = CheckInstancing();
+@@ -4825,6 +5153,27 @@
+     FlushRenderStateForRenderThread();
+ 
+     g_commandLists[g_frame]->drawIndexedInstanced(args.primCount, 1, args.startIndex, args.baseVertexIndex, 0);
++    if (args.primCount == 934)
++    {
++        while (TitanNative::NextStageRock())
++        {
++            FlushRenderStateForRenderThread();
++            g_commandLists[g_frame]->drawIndexedInstanced(args.primCount, 1, args.startIndex, args.baseVertexIndex, 0);
++        }
++    }
++    if (args.primCount == 8984 && TitanNative::MirrorShell())
++    {
++        // Reflection reverses triangle winding. Restore the original cull
++        // state immediately so the next native draw is unaffected.
++        auto original = g_pipelineState.cullMode;
++        auto reflected = original == RenderCullMode::BACK ? RenderCullMode::FRONT :
++                         original == RenderCullMode::FRONT ? RenderCullMode::BACK : original;
++        SetDirtyValue(g_dirtyStates.pipelineState, g_pipelineState.cullMode, reflected);
++        FlushRenderStateForRenderThread();
++        g_commandLists[g_frame]->drawIndexedInstanced(args.primCount, 1, args.startIndex, args.baseVertexIndex, 0);
++        SetDirtyValue(g_dirtyStates.pipelineState, g_pipelineState.cullMode, original);
++    }
++    TitanNative::Restore();
+ }
+ 
+ static void DrawPrimitiveUP(GuestDevice* device, uint32_t primitiveType, uint32_t primitiveCount, void* vertexStreamZeroData, uint32_t vertexStreamZeroStride)
+@@ -4846,7 +5195,14 @@
+ 
+ static void ProcDrawPrimitiveUP(const RenderCommand& cmd)
+ {
++
+     const auto& args = cmd.drawPrimitiveUP;
++    if (g_renderTarget == g_backBuffer && (g_pipelineState.pixelShader == g_csdShader ||
++        g_pipelineState.pixelShader == g_csdFilterShader.get()))
++        TitanNative::BeforeHUD();
++    if (args.primitiveCount>=4 && args.vertexStreamZeroStride==28 &&
++        TitanNative::Bind(0,args.vertexStreamZeroData,28,
++                          std::min<unsigned>(args.primitiveCount,args.vertexStreamZeroSize/28))) return;
+ 
+     uint32_t indexCount = CheckInstancing();
+     if (indexCount > 0)
+@@ -4883,6 +5239,7 @@
+         g_commandLists[g_frame]->drawIndexedInstanced(indexCount, 1, 0, 0, 0);
+     else
+         g_commandLists[g_frame]->drawInstanced(args.primitiveCount, 1, 0, 0);
++    TitanNative::Restore();
+ }
+ 
+ static const char* ConvertDeclUsage(uint32_t usage)
+@@ -6385,6 +6742,9 @@
+     XXH64_hash_t pipelineHash;
+     PipelineState pipelineState;
+     std::shared_ptr<PipelineTaskToken> token;
++#ifdef UNLEASHED_RECOMP_IOS
++    bool warmupCompletion = false;
++#endif
+ #ifdef ASYNC_PSO_DEBUG
+     std::string pipelineName;
+ #endif
+@@ -6393,11 +6753,20 @@
+ static moodycamel::BlockingConcurrentQueue<PipelineStateQueueItem> g_pipelineStateQueue;
+ 
+ static void CompilePipeline(XXH64_hash_t pipelineHash, const PipelineState& pipelineState
++#ifdef UNLEASHED_RECOMP_IOS
++    , bool warmupCompletion
++#endif
+ #ifdef ASYNC_PSO_DEBUG
+     , const std::string& pipelineName
+ #endif
+ )
+ {
++#ifdef UNLEASHED_RECOMP_IOS
++    auto prewarmPublication = ShaderWarmupTicket::Adopt(warmupCompletion ? &g_pipelinePublicationWarmup : nullptr);
++    const auto compileStart = std::chrono::steady_clock::now();
++    g_diagnosticPipelineStarted.fetch_add(1, std::memory_order_relaxed);
++    g_diagnosticPipelineActive.fetch_add(1, std::memory_order_relaxed);
++#endif
+     auto pipeline = CreateGraphicsPipeline(pipelineState);
+ #ifdef ASYNC_PSO_DEBUG
+     pipeline->setName(pipelineName);
+@@ -6407,8 +6776,27 @@
+     RenderCommand cmd;
+     cmd.type = RenderCommandType::AddPipeline;
+     cmd.addPipeline.hash = pipelineHash;
++#ifdef UNLEASHED_RECOMP_IOS
++    cmd.addPipeline.pipeline = pipeline.get();
++    cmd.addPipeline.warmupCompletion = warmupCompletion;
++    // A rejected queue insertion must not leak either the PSO or its gate ticket.
++    if (g_renderQueue.enqueue(cmd))
++    {
++        pipeline.release();
++        prewarmPublication.Detach();
++    }
++#else
+     cmd.addPipeline.pipeline = pipeline.release();
+     g_renderQueue.enqueue(cmd);
++#endif
++#ifdef UNLEASHED_RECOMP_IOS
++    const uint64_t compileNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
++        std::chrono::steady_clock::now() - compileStart).count();
++    g_shaderBackgroundCompiles.fetch_add(1, std::memory_order_relaxed);
++    g_shaderBackgroundCompileNs.fetch_add(compileNs, std::memory_order_relaxed);
++    g_diagnosticPipelineCompleted.fetch_add(1, std::memory_order_relaxed);
++    g_diagnosticPipelineActive.fetch_sub(1, std::memory_order_relaxed);
++#endif
+ }
+ 
+ static void PipelineCompilerThread()
+@@ -6446,6 +6834,9 @@
+ #endif
+ 
+         CompilePipeline(queueItem.pipelineHash, queueItem.pipelineState
++#ifdef UNLEASHED_RECOMP_IOS
++            , queueItem.warmupCompletion
++#endif
+ #ifdef ASYNC_PSO_DEBUG
+             , queueItem.pipelineName.c_str()
+ #endif
+@@ -6493,6 +6884,7 @@
+ 
+     if (shouldCompile)
+     {
++#ifndef UNLEASHED_RECOMP_IOS
+         bool loading = *SWA::SGlobals::ms_IsLoading;
+         if (!loading && isPrecompiledPipeline)
+         {
+@@ -6504,7 +6896,9 @@
+             );
+         }
+         else
+-        {
++#endif
++        {
++            // iOS always uses the existing compiler pool, including during logos.
+             if (tokenPair.sharedToken == nullptr && tokenPair.token.type != PipelineTaskType::Null)
+                 tokenPair.sharedToken = std::make_shared<PipelineTaskToken>(std::move(tokenPair.token));
+ 
+@@ -6512,10 +6906,35 @@
+             queueItem.pipelineHash = hash;
+             queueItem.pipelineState = pipelineState;
+             queueItem.token = tokenPair.sharedToken;
++#ifdef UNLEASHED_RECOMP_IOS
++            // Include DatabaseData/Recompile results as well: their existing
++            // tokens finish on compiler return, before render-cache publication.
++            ShaderWarmupTicket prewarmPublication(&g_pipelinePublicationWarmup);
++            queueItem.warmupCompletion = prewarmPublication.Active();
++#endif
+ #ifdef ASYNC_PSO_DEBUG
+             queueItem.pipelineName = fmt::format("ASYNC {} {:X}", name, hash);
+ #endif
++#ifdef UNLEASHED_RECOMP_IOS
++            g_diagnosticPipelineQueued.fetch_add(1, std::memory_order_relaxed);
++#endif
++#ifdef UNLEASHED_RECOMP_IOS
++            if (g_pipelineStateQueue.enqueue(queueItem))
++                prewarmPublication.Detach();
++            else
++            {
++                // No queued consumer owns it: finish on this background thread.
++                // Detach first because CompilePipeline adopts the acknowledgement.
++                prewarmPublication.Detach();
++                CompilePipeline(hash, pipelineState, queueItem.warmupCompletion
++#ifdef ASYNC_PSO_DEBUG
++                    , queueItem.pipelineName
++#endif
++                );
++            }
++#else
+             g_pipelineStateQueue.enqueue(queueItem);
++#endif
+         }
+     }
+ 
+@@ -7086,27 +7505,85 @@
+     }
+ }
+ 
++#ifndef UNLEASHED_RECOMP_IOS
+ static std::thread::id g_mainThreadId = std::this_thread::get_id();
++#endif
+ 
+ // SWA::CGameModeStage::ExitLoading
+ PPC_FUNC_IMPL(__imp__sub_825369A0);
+ PPC_FUNC(sub_825369A0)
+ {
++#ifndef UNLEASHED_RECOMP_IOS
+     assert(std::this_thread::get_id() == g_mainThreadId);
++#else
++    g_diagnosticExitLoadingEntered.fetch_add(1, std::memory_order_relaxed);
++    g_diagnosticExitLoadingActive.fetch_add(1, std::memory_order_relaxed);
++    LOGFN("IOS-LOADING ExitLoading entered pendingTasks={} compilingTasks={}",
++        g_pendingPipelineTaskCount.load(std::memory_order_relaxed),
++        g_compilingPipelineTaskCount.load(std::memory_order_relaxed));
++#endif
+ 
+     // Wait for pipeline compilations to finish.
+     uint32_t value;
++#ifdef UNLEASHED_RECOMP_IOS
++    bool loggedWait = false;
++#endif
+     while ((value = g_compilingPipelineTaskCount.load()) != 0)
+     {
++#ifdef UNLEASHED_RECOMP_IOS
++        if (!loggedWait)
++        {
++            LOGFN("iOS loading: waiting for {} pipeline task(s).", value);
++            loggedWait = true;
++        }
++#else
+         // Pump SDL events to prevent the OS
+         // from thinking the process is unresponsive.
+         SDL_PumpEvents();
+         SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
++#endif
+ 
+         g_compilingPipelineTaskCount.wait(value);
+     }
+ 
++#ifdef UNLEASHED_RECOMP_IOS
++    if (loggedWait)
++        LOGN("iOS loading: pipeline tasks completed.");
++    const auto prewarmWaitStart = std::chrono::steady_clock::now();
++    const uint32_t prewarmOutstanding = g_pipelinePublicationWarmup.Outstanding();
++    const auto prewarmDeadline = prewarmWaitStart + std::chrono::seconds(30);
++    bool prewarmComplete = g_pipelinePublicationWarmup.Outstanding() == 0;
++    while (!prewarmComplete && std::chrono::steady_clock::now() < prewarmDeadline)
++    {
++        const auto progressDeadline = std::min(prewarmDeadline,
++            std::chrono::steady_clock::now() + std::chrono::seconds(5));
++        prewarmComplete = g_pipelinePublicationWarmup.WaitUntil(progressDeadline);
++        if (!prewarmComplete)
++            IOSPerformance::Record(fmt::format(
++                "IOS-SHADER-WARMUP v1 event=waiting outstanding={} elapsed_ms={}",
++                g_pipelinePublicationWarmup.Outstanding(), std::chrono::duration<double, std::milli>(
++                    std::chrono::steady_clock::now() - prewarmWaitStart).count()));
++    }
++    IOSPerformance::Record(fmt::format(
++        "IOS-SHADER-WARMUP v1 event=stage_gate complete={} outstanding_at_start={} outstanding={} wait_ms={}",
++        prewarmComplete, prewarmOutstanding, g_pipelinePublicationWarmup.Outstanding(), std::chrono::duration<double, std::milli>(
++            std::chrono::steady_clock::now() - prewarmWaitStart).count()));
++    // Timeout does NOT cancel/zero pending tickets or skip draws. The original
++    // synchronous cache-miss path remains correct while late results are published.
++    // Archive harvesting/serialization is restricted to this loading boundary.
++    // Metal independently synchronizes archive access with loading-screen draws.
++    if (prewarmComplete)
++        g_device->checkpointPipelineCache();
++    const auto shaderCacheStatus = g_device->getPipelineCacheStatus();
++    if (!shaderCacheStatus.empty())
++        IOSPerformance::Record(shaderCacheStatus);
++#endif
++
+     __imp__sub_825369A0(ctx, base);
++#ifdef UNLEASHED_RECOMP_IOS
++    g_diagnosticExitLoadingActive.fetch_sub(1, std::memory_order_relaxed);
++    LOGN("IOS-LOADING ExitLoading returned.");
++#endif
+ }
+ 
+ // CModelData::CheckMadeAll
+@@ -7273,6 +7750,11 @@
+ 
+     std::vector<PipelineTask> localPipelineTaskQueue;
+     std::unique_ptr<GuestThreadContext> ctx;
++#ifdef UNLEASHED_RECOMP_IOS
++    std::chrono::steady_clock::time_point nextUnresolvedSample;
++    uint64_t retryPasses = 0, noProgressPasses = 0, backoffs = 0;
++    bool retryConfigLoaded = false, retryBackoffEnabled = false;
++#endif
+ 
+     while (true)
+     {
+@@ -7291,9 +7773,26 @@
+         }
+ 
+         bool allHandled = true;
++#ifdef UNLEASHED_RECOMP_IOS
++        if (!retryConfigLoaded)
++        {
++            // Read after startup and task arrival, never during static initialization.
++            retryBackoffEnabled = IOSPerformance::GetConfig().retryBackoff;
++            retryConfigLoaded = true;
++        }
++        bool madeProgress = false;
++        ++retryPasses;
++        const auto diagnosticNow = std::chrono::steady_clock::now();
++        const bool sampleUnresolved = diagnosticNow >= nextUnresolvedSample;
++        uint32_t unresolvedCount = 0;
++        std::string unresolvedSummary;
++#endif
+ 
+         for (auto& [type, databaseData] : localPipelineTaskQueue)
+         {
++#ifdef UNLEASHED_RECOMP_IOS
++            const auto previousType = type;
++#endif
+             switch (type)
+             {
+             case PipelineTaskType::DatabaseData:
+@@ -7358,6 +7857,21 @@
+                 else
+                 {
+                     allHandled = false;
++#ifdef UNLEASHED_RECOMP_IOS
++                    if (sampleUnresolved)
++                    {
++                        ++unresolvedCount;
++                        if (unresolvedCount <= 8)
++                        {
++                            const char* name = databaseData->m_TypeAndName.c_str();
++                            unresolvedSummary += fmt::format(
++                                "{}name={} flags=0x{:02X} vtable=0x{:08X}",
++                                unresolvedSummary.empty() ? "" : "; ",
++                                std::string_view(name ? name : "<null>").substr(0, 128),
++                                uint32_t(databaseData->m_Flags), uint32_t(databaseData->m_pVftable.ptr));
++                        }
++                    }
++#endif
+                 }
+ 
+                 break;
+@@ -7365,6 +7879,9 @@
+ 
+             case PipelineTaskType::PrecompilePipelines:
+             {
++#ifdef UNLEASHED_RECOMP_IOS
++                auto prewarmParent = ShaderWarmupTicket::Adopt(&g_pipelinePublicationWarmup);
++#endif
+                 // Deliberately leaving the type null to account for the enqueue
+                 // call not incrementing the compiling pipeline task counter.
+                 PipelineTaskTokenPair tokenPair;
+@@ -7513,11 +8030,54 @@
+                 break;
+             }
+             }
+-        }
++#ifdef UNLEASHED_RECOMP_IOS
++            madeProgress |= previousType != type;
++#endif
++        }
++
++#ifdef UNLEASHED_RECOMP_IOS
++        const bool stalled = !allHandled && !madeProgress;
++        noProgressPasses += stalled;
++        // Publish final totals when the queue drains as well as while polling.
++        // Present can then report a stable snapshot even while this worker is
++        // correctly sleeping in atomic::wait with no tasks (not a missing log).
++        if (sampleUnresolved || allHandled)
++        {
++            timespec cpuTime{};
++            const bool cpuValid = clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpuTime) == 0;
++            const double cpuMs = double(cpuTime.tv_sec) * 1000.0 + double(cpuTime.tv_nsec) / 1000000.0;
++            {
++                std::lock_guard lock(g_retryDiagnosticMutex);
++                g_retryDiagnosticSnapshot = { retryPasses, noProgressPasses, backoffs, cpuMs, cpuValid, true,
++                    std::chrono::steady_clock::now() };
++            }
++            if (sampleUnresolved)
++            {
++                LOGFN("IOS-RETRY v1 enabled={} passes={} stalled={} backoffs={} thread_cpu_ms={} cpu_valid={}",
++                    retryBackoffEnabled, retryPasses, noProgressPasses, backoffs, cpuMs, cpuValid);
++            }
++        }
++        if (sampleUnresolved)
++        {
++            nextUnresolvedSample = diagnosticNow + std::chrono::seconds(5);
++            std::lock_guard lock(g_loadingDiagnosticMutex);
++            g_unresolvedPipelineDiagnostic = std::move(unresolvedSummary);
++            g_unresolvedPipelineDiagnosticCount = unresolvedCount;
++            g_unresolvedPipelineDiagnosticTime = diagnosticNow;
++        }
++#endif
+ 
+         if (allHandled)
+             localPipelineTaskQueue.clear();
+ 
++#ifdef UNLEASHED_RECOMP_IOS
++        if (ShouldBackOffPipelineRetry(retryBackoffEnabled, allHandled, madeProgress))
++        {
++            ++backoffs;
++            std::this_thread::sleep_for(std::chrono::milliseconds(1));
++            continue;
++        }
++#endif
+         std::this_thread::yield();
+     }
+ }
+@@ -8028,3 +8588,5 @@
+ GUEST_FUNCTION_STUB(sub_82BEA7C0);
+ GUEST_FUNCTION_STUB(sub_82BFFF88); // D3DXFilterTexture
+ GUEST_FUNCTION_STUB(sub_82BD96D0);
++
++#include "titan.inl"
+diff --git a/UnleashedRecomp/gpu/video.h b/UnleashedRecomp/gpu/video.h
+--- a/UnleashedRecomp/gpu/video.h
++++ b/UnleashedRecomp/gpu/video.h
+@@ -23,6 +23,7 @@
+     static void HandleApplicationBackgroundState(bool isBackgrounded);
+     static void Present();
+     static void StartPipelinePrecompilation();
++    static void ReportLoadingDiagnostics();
+     static void WaitForGPU();
+     static void ComputeViewportDimensions();
+ };
+diff --git a/UnleashedRecomp/hid/driver/sdl_hid.cpp b/UnleashedRecomp/hid/driver/sdl_hid.cpp
+--- a/UnleashedRecomp/hid/driver/sdl_hid.cpp
++++ b/UnleashedRecomp/hid/driver/sdl_hid.cpp
+@@ -243,7 +243,12 @@
+             auto* controller = FindController(event->cdevice.which);
+ 
+             if (controller)
++            {
++                if (g_activeController == controller)
++                    g_activeController = nullptr;
++
+                 controller->Close();
++            }
+ 
+             break;
+         }
+diff --git a/UnleashedRecomp/kernel/io/file_system.cpp b/UnleashedRecomp/kernel/io/file_system.cpp
+--- a/UnleashedRecomp/kernel/io/file_system.cpp
++++ b/UnleashedRecomp/kernel/io/file_system.cpp
+@@ -8,6 +8,56 @@
+ #include <user/config.h>
+ #include <stdafx.h>
+ 
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++#include <patches/arcade_music.h>
++#include <user/paths.h>
++#endif
++
++#if defined(UNLEASHED_RECOMP_IOS)
++#include <cerrno>
++#include <unordered_set>
++
++static void LogIOSFileOpen(const std::string_view requestedPath,
++    const std::filesystem::path& resolvedPath, bool succeeded, int openErrno)
++{
++    if (succeeded)
++    {
++        const size_t splitMarker = requestedPath.rfind(".ar.");
++        const bool isArchiveSplit = splitMarker != std::string_view::npos &&
++            requestedPath.size() == splitMarker + 6 &&
++            requestedPath[splitMarker + 4] >= '0' && requestedPath[splitMarker + 4] <= '9' &&
++            requestedPath[splitMarker + 5] >= '0' && requestedPath[splitMarker + 5] <= '9';
++        if (!isArchiveSplit && !requestedPath.ends_with(".ar") &&
++            !requestedPath.ends_with(".arl") && !requestedPath.ends_with(".sfd") &&
++            !requestedPath.ends_with(".xml"))
++            return;
++    }
++
++    static std::mutex logMutex;
++    static std::unordered_set<std::string> failedPaths;
++    static std::unordered_set<std::string> openedArchivePaths;
++    {
++        std::lock_guard lock(logMutex);
++        auto& paths = succeeded ? openedArchivePaths : failedPaths;
++        if (paths.size() >= 256 || !paths.emplace(requestedPath).second)
++            return;
++    }
++
++    // Logging can take its own locks; never call it while holding logMutex.
++    const auto hostPath = resolvedPath.u8string();
++    if (succeeded)
++    {
++        LOGF_IMPL(Utility, "iOS File I/O", "Opened archive/movie: guest=\"{}\" host=\"{}\"",
++            requestedPath, reinterpret_cast<const char*>(hostPath.c_str()));
++    }
++    else
++    {
++        LOGF_IMPL(Warning, "iOS File I/O", "File open failed: guest=\"{}\" host=\"{}\" errno={}",
++            requestedPath, reinterpret_cast<const char*>(hostPath.c_str()), openErrno);
++    }
++}
++#endif
++
+ struct FileHandle : KernelObject
+ {
+     std::fstream stream;
+@@ -71,8 +121,8 @@
+             lpFindFileData->dwFileAttributes = ByteSwap(FILE_ATTRIBUTE_NORMAL);
+ 
+         strncpy(lpFindFileData->cFileName, (const char *)(iterator->first.c_str()), sizeof(lpFindFileData->cFileName));
+-        lpFindFileData->nFileSizeLow = ByteSwap(uint32_t(iterator->second.first >> 32U));
+-        lpFindFileData->nFileSizeHigh = ByteSwap(uint32_t(iterator->second.first));
++        lpFindFileData->nFileSizeLow = ByteSwap(uint32_t(iterator->second.first));
++        lpFindFileData->nFileSizeHigh = ByteSwap(uint32_t(iterator->second.first >> 32U));
+         lpFindFileData->ftCreationTime = {};
+         lpFindFileData->ftLastAccessTime = {};
+         lpFindFileData->ftLastWriteTime = {};
+@@ -94,6 +144,33 @@
+     assert(((dwCreationDisposition & ~(CREATE_NEW | CREATE_ALWAYS)) == 0) && "Unknown creation disposition bits.");
+ 
+     std::filesystem::path filePath = FileSystem::ResolvePath(lpFileName, true);
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    filePath = ArcadeMusic::AlternateBank(filePath, [] { return GetGamePath(); });
++    // Gameplay and voice streams use separate containers. Preserve each cue's timing.
++    const auto& fileName = filePath.filename();
++    if (!fileName.empty() && (fileName.native().front()=='#' || fileName.native().front()=='B' ||
++                             fileName.native().front()=='C')) {
++        const bool wasSolo = ArcadeMusic::soloGaia.load();
++        const bool wasSuper = ArcadeMusic::superGaia.load();
++        ArcadeMusic::ObserveBossArchive(fileName.string());
++        if (!wasSolo && ArcadeMusic::soloGaia.load()) LOGFN("Solo Gaia: route restored by {}",fileName.string());
++        if (!wasSuper && ArcadeMusic::superGaia.load()) LOGFN("Super Sonic HUD active");
++    }
++    if (fileName == "vs_boss_sonic_e.cpk" || fileName == "vs_boss_chip_e.cpk" ||
++        fileName == "vs_boss_sonic_j.cpk" || fileName == "vs_boss_chip_j.cpk")
++    {
++        const bool solo = ArcadeMusic::soloGaia.load(std::memory_order_acquire);
++        LOGFN("Boss voice file {} solo={}", fileName.string(), solo);
++        if (solo) {
++            auto alt = GetGamePath() / "SoloGaia" / fileName;
++            std::error_code ec;
++            if (std::filesystem::is_regular_file(alt, ec)) {
++                filePath = std::move(alt);
++                LOGFN("Solo mix loaded {}", filePath.filename().string());
++            }
++        }
++    }
++#endif
+     std::fstream fileStream;
+     std::ios::openmode fileOpenMode = std::ios::binary;
+     if (dwDesiredAccess & (GENERIC_READ | FILE_READ_DATA))
+@@ -107,13 +184,25 @@
+     }
+ 
+     fileStream.open(filePath, fileOpenMode);
++#if defined(UNLEASHED_RECOMP_IOS)
++    const int fileOpenErrno = errno;
++#endif
+     if (!fileStream.is_open())
+     {
++#if defined(UNLEASHED_RECOMP_IOS)
++        LogIOSFileOpen(lpFileName, filePath, false, fileOpenErrno);
++        errno = fileOpenErrno;
++#endif
+ #ifdef _WIN32
+         GuestThread::SetLastError(GetLastError());
+ #endif
+         return GetInvalidKernelObject<FileHandle>();
+     }
++
++#if defined(UNLEASHED_RECOMP_IOS)
++    LogIOSFileOpen(lpFileName, filePath, true, fileOpenErrno);
++    errno = fileOpenErrno;
++#endif
+ 
+     FileHandle *fileHandle = CreateKernelObject<FileHandle>();
+     fileHandle->stream = std::move(fileStream);
+@@ -411,7 +500,24 @@
+ 
+     std::replace(builtPath.begin(), builtPath.end(), '\\', '/');
+ 
+-    return std::u8string_view((const char8_t*)builtPath.c_str());
++    std::filesystem::path original = std::u8string_view((const char8_t*)builtPath.c_str());
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE) && defined(_WIN32)
++    // The optional test launcher selects a read-only scenario before boot.
++    static const int scenario = [] {
++        const char* opt = std::getenv("ARCADE_GAIA_START");
++        return opt && opt[0] >= '1' && opt[0] <= '4' && opt[1] == 0 ? opt[0]-'0' : 0;
++    }();
++    if (scenario && (original.filename() == "#Application.ar.00" || original.filename() == "#Application.arl")) {
++        auto alt = GetGamePath() / "Practice" / std::to_string(scenario) / original.parent_path().filename() / original.filename();
++        std::error_code ec;
++        if (std::filesystem::is_regular_file(alt, ec)) {
++            ArcadeMusic::soloGaia.store(true, std::memory_order_relaxed);
++            LOGFN("Selected practice scenario {}",scenario);
++            return alt;
++        }
++    }
++#endif
++    return original;
+ }
+ 
+ GUEST_FUNCTION_HOOK(sub_82BD4668, XCreateFileA);
+diff --git a/UnleashedRecomp/kernel/xam.cpp b/UnleashedRecomp/kernel/xam.cpp
+--- a/UnleashedRecomp/kernel/xam.cpp
++++ b/UnleashedRecomp/kernel/xam.cpp
+@@ -401,9 +401,14 @@
+     return result;
+ }
+ 
++extern bool TitanLiveActive();
++extern bool TitanMenuActive();
++extern bool TitanFadeActive();
++extern bool TitanOnResults();
+ uint32_t XamInputGetState(uint32_t userIndex, uint32_t flags, XAMINPUT_STATE* state)
+ {
+     memset(state, 0, sizeof(*state));
++
+ 
+     if (hid::IsInputAllowed())
+         hid::GetState(userIndex, state);
+@@ -430,6 +435,36 @@
+         if (keyboardState[Config::Key_RightStickRight])
+             state->Gamepad.sThumbRX = 32767;
+ 
++        // Arcade leaves right-stick keys unassigned by default. Keep the
++        // Titan shortcuts only where neither their key nor axis is rebound.
++        if (flags == 0x5449544e)
++        {
++            auto shortcut = [&](SDL_Scancode key, SDL_Scancode binding) {
++                if (binding != SDL_SCANCODE_UNKNOWN || !keyboardState[key])
++                    return false;
++                const SDL_Scancode inUse[] = {
++                    Config::Key_A, Config::Key_B, Config::Key_X, Config::Key_Y,
++                    Config::Key_Start, Config::Key_Back, Config::Key_LeftTrigger, Config::Key_RightTrigger,
++                    Config::Key_LeftBumper, Config::Key_RightBumper, Config::Key_DPadLeft, Config::Key_DPadRight,
++                    Config::Key_DPadUp, Config::Key_DPadDown, Config::Key_LeftStickUp, Config::Key_LeftStickDown,
++                    Config::Key_LeftStickLeft, Config::Key_LeftStickRight, Config::Key_RightStickLeft,
++                    Config::Key_RightStickRight, Config::Key_RightStickUp, Config::Key_RightStickDown
++                };
++                for (auto used : inUse)
++                    if (key == used)
++                        return false;
++                return true;
++            };
++            int dx = shortcut(SDL_SCANCODE_L, Config::Key_RightStickRight) -
++                     shortcut(SDL_SCANCODE_J, Config::Key_RightStickLeft);
++            int dy = shortcut(SDL_SCANCODE_I, Config::Key_RightStickUp) -
++                     shortcut(SDL_SCANCODE_K, Config::Key_RightStickDown);
++            if (dx)
++                state->Gamepad.sThumbRX = dx > 0 ? 32767 : -32768;
++            if (dy)
++                state->Gamepad.sThumbRY = dy > 0 ? 32767 : -32768;
++        }
++
+         if (keyboardState[Config::Key_LeftTrigger])
+             state->Gamepad.bLeftTrigger = 0xFF;
+         if (keyboardState[Config::Key_RightTrigger])
+@@ -478,6 +513,19 @@
+         state->Gamepad.sThumbRY = 0;
+     }
+ 
++    // The normal pause dispatcher must see Start even while flight has the sticks.
++    // Keep the authored victory camera independent of held flight sticks.
++    // Buttons still reach Results, including Advance and any follow-up prompt.
++    if (TitanOnResults() && flags != 0x5449544e) {
++        state->Gamepad.sThumbLX = state->Gamepad.sThumbLY = 0;
++        state->Gamepad.sThumbRX = state->Gamepad.sThumbRY = 0;
++        state->Gamepad.bLeftTrigger = state->Gamepad.bRightTrigger = 0;
++    }
++    if(TitanLiveActive() && flags!=0x5449544e && !TitanMenuActive()){
++        const auto start=state->Gamepad.wButtons & XAMINPUT_GAMEPAD_START;
++        state->Gamepad={};
++        state->Gamepad.wButtons=TitanFadeActive()?0:start;
++    }
+     ByteSwapInplace(state->Gamepad.wButtons);
+     ByteSwapInplace(state->Gamepad.sThumbLX);
+     ByteSwapInplace(state->Gamepad.sThumbLY);
+diff --git a/UnleashedRecomp/main.cpp b/UnleashedRecomp/main.cpp
+--- a/UnleashedRecomp/main.cpp
++++ b/UnleashedRecomp/main.cpp
+@@ -30,6 +30,9 @@
+ #include <ui/installer_wizard.h>
+ #include <mod/mod_loader.h>
+ #include <preload_executable.h>
++#ifdef UNLEASHED_RECOMP_IOS
++#include <gpu/performance_experiments.h>
++#endif
+ 
+ #ifdef _WIN32
+ #include <timeapi.h>
+@@ -212,6 +215,24 @@
+         LOGN_WARNING("OS does not support registry.");
+ 
+     os::logger::Init();
++
++#ifdef UNLEASHED_RECOMP_IOS
++    IOSPerformance::Initialize();
++#endif
++
++#ifdef UNLEASHED_RECOMP_IOS
++    LOGN("iOS startup: native fullscreen, threaded guest, condition-variable waits.");
++    LOGFN("iOS startup: game data root={}", GetGamePath().string());
++#ifdef UNLEASHED_RECOMP_DAY_STAGE_ARCADE
++    LOGN("iOS startup: Day-Stage Arcade enabled; bundled GameData required.");
++#endif
++#endif
++
++    if (!SeedBundledSaveData())
++        LOGN_WARNING("Unable to seed the bundled save data; existing user saves were left unchanged.");
++
++    // Arcade stat levels are enforced through the native progression getters.
++    // Do not patch guessed offsets in the on-disk SYS-DATA payload.
+ 
+ #if TARGET_OS_IOS
+     if (!apple::SupportsBCTextures()) {
+@@ -354,6 +375,9 @@
+ 
+     std::filesystem::path modulePath;
+     bool isGameInstalled = Installer::checkGameInstall(GetGamePath(), modulePath);
++#ifdef UNLEASHED_RECOMP_IOS
++    LOGFN("iOS startup: bundled install detected={}", isGameInstalled);
++#endif
+     bool runInstallerWizard = forceInstaller || forceDLCInstaller || !isGameInstalled;
+     if (runInstallerWizard)
+     {
+@@ -370,13 +394,22 @@
+     }
+ 
+     ModLoader::Init();
++#ifdef UNLEASHED_RECOMP_IOS
++    LOGN("iOS startup: mod loader initialized.");
++#endif
+ 
+     if (!PersistentStorageManager::LoadBinary())
+         LOGFN_ERROR("Failed to load persistent storage binary... (status code {})", (int)PersistentStorageManager::BinStatus);
+ 
+     KiSystemStartup();
++#ifdef UNLEASHED_RECOMP_IOS
++    LOGN("iOS startup: guest services initialized.");
++#endif
+ 
+     uint32_t entry = LdrLoadModule(modulePath);
++#ifdef UNLEASHED_RECOMP_IOS
++    LOGFN("iOS startup: patched executable loaded at 0x{:08X}.", entry);
++#endif
+ 
+     if (!runInstallerWizard)
+     {
+@@ -387,9 +420,31 @@
+         }
+     }
+ 
++#ifdef UNLEASHED_RECOMP_IOS
++    LOGN("iOS startup: graphics initialized.");
++#endif
+     Video::StartPipelinePrecompilation();
+ 
++#ifdef UNLEASHED_RECOMP_IOS
++    // SDL_main is invoked from UIKit's main run loop. Keep that thread pumping
++    // UIKit/SDL lifecycle events and run the recompiled Xbox guest separately.
++    // This allows background/foreground callbacks to complete before iOS's
++    // watchdog deadline.
++    LOGFN("iOS startup: starting guest worker at 0x{:08X}.", entry);
++    GuestThread::Start({ entry, 0, 0 }, nullptr);
++
++    LOGN("iOS startup: entering SDL event pump.");
++    while (true)
++    {
++        SDL_PumpEvents();
++        SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
++        GameWindow::Update();
++        Video::ReportLoadingDiagnostics();
++        SDL_Delay(1);
++    }
++#else
+     GuestThread::Start({ entry, 0, 0 });
++#endif
+ 
+     return 0;
+ }
+diff --git a/UnleashedRecomp/mod/mod_loader.cpp b/UnleashedRecomp/mod/mod_loader.cpp
+--- a/UnleashedRecomp/mod/mod_loader.cpp
++++ b/UnleashedRecomp/mod/mod_loader.cpp
+@@ -94,18 +94,24 @@
+ void ModLoader::Init()
+ {
+     const std::filesystem::path& userPath = GetUserPath();
++    std::filesystem::path configIniPath = userPath / "cpkredir.ini";
+ 
+     IniFile configIni;
+-    if (!configIni.read(userPath / "cpkredir.ini"))
++    if (!configIni.read(configIniPath))
+     {
+         configIni = {};
+-
+-        if (!configIni.read(GetGamePath() / "cpkredir.ini"))
++        configIniPath = GetGamePath() / "cpkredir.ini";
++
++        if (!configIni.read(configIniPath))
+             return;
+     }
+ 
+     if (!configIni.getBool("CPKREDIR", "Enabled", true))
+         return;
++
++#ifdef UNLEASHED_RECOMP_IOS
++    LOGFN("iOS mods: using config {}", configIniPath.string());
++#endif
+ 
+     if (configIni.getBool("CPKREDIR", "EnableSaveFileRedirection", false))
+     {
+@@ -128,8 +134,13 @@
+     if (modsDbIniFilePathU8.empty())
+         return;
+ 
++    std::filesystem::path modsDbIniFilePath(
++        std::u8string_view((const char8_t*)modsDbIniFilePathU8.c_str()));
++    if (modsDbIniFilePath.is_relative())
++        modsDbIniFilePath = configIniPath.parent_path() / modsDbIniFilePath;
++
+     IniFile modsDbIni;
+-    if (!modsDbIni.read(std::u8string_view((const char8_t*)modsDbIniFilePathU8.c_str())))
++    if (!modsDbIni.read(modsDbIniFilePath))
+         return;
+ 
+     bool foundModSaveFilePath = false;
+@@ -146,6 +157,8 @@
+             continue;
+ 
+         std::filesystem::path modIniFilePath(std::u8string_view((const char8_t*)modIniFilePathU8.c_str()));
++        if (modIniFilePath.is_relative())
++            modIniFilePath = modsDbIniFilePath.parent_path() / modIniFilePath;
+ 
+         IniFile modIni;
+         if (!modIni.read(modIniFilePath))
+@@ -214,7 +227,13 @@
+         }
+ 
+         if (!mod.includeDirs.empty())
++        {
++#ifdef UNLEASHED_RECOMP_IOS
++            LOGFN("iOS mods: loaded {} from {} ({} include directories)",
++                modId, modIniFilePath.string(), mod.includeDirs.size());
++#endif
+             g_mods.emplace_back(std::move(mod));
++        }
+     }
+ 
+     auto codeCount = modsDbIni.get<size_t>("Codes", "CodeCount", 0);
+@@ -631,10 +650,105 @@
+     __imp__sub_82E140D8(ctx, base);
+ }
+ 
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++#include <patches/arcade_music.h>
++// Keep the attachment skeleton, effects, and event tracks intact. Collapse
++// each triangle strip on the verified v5 partner mesh in the live archive only.
++static void ApplySoloGaiaArchive(uint8_t* data, size_t size, bool solo)
++{
++    constexpr char name[] = "em_boss_robo.model";
++    constexpr size_t modelSize = 1416776;
++    // The partner can be cached before a later map selection. The exact
++    // versioned model is unique to Gaia. Keep all set edits stage-scoped.
++    if (!solo && size < modelSize) return;
++    if (size < 16 || memcmp(data, "\0\0\0\0\x10\0\0\0\x14\0\0\0", 12)) return;
++    auto read = [](const uint8_t* p){uint32_t n; memcpy(&n, p, 4); return n;};
++    for(size_t pos = 16; pos + 20 <= size;)
++    {
++        auto entry = data + pos;
++        auto length = read(entry), payload = read(entry + 4), offset = read(entry + 8);
++        if (length < 20 || length > size-pos || offset > length || payload > length-offset) return;
++        // The two boss courses were outside the original Arcade stage catalog.
++        // Blank only the extra-life objects, preserving all archive entry offsets.
++        if (solo && offset >= 32 && !memcmp(entry+20,"Set.set.xml",12)) {
++            std::string_view set(reinterpret_cast<char*>(entry+offset),payload);
++            for (auto id : {"<SetObjectID>12048</SetObjectID>", "<SetObjectID>12020</SetObjectID>"}) {
++                auto at=set.find(id);
++                if(at==set.npos)continue;
++                auto begin=set.rfind("<ItemBox>",at), end=set.find("</ItemBox>",at);
++                if(begin!=set.npos && end!=set.npos && end-begin<1024 && set.find("</ItemBox>",begin)==end) {
++                    memset(entry+offset+begin,' ',end+10-begin);
++                    LOGFN("Removed Dark Gaia life pickup {}",id);
++                }
++            }
++        }
++        constexpr char params[] = "Boss.prm.xml";
++        if (solo && offset >= 20 + sizeof(params) && !memcmp(entry+20, params, sizeof(params)))
++        {
++            std::string_view xml(reinterpret_cast<char*>(entry+offset), payload);
++            constexpr std::string_view prefix = "<FINAL_ROBO_DAMAGERATE>";
++            auto rate = xml.find("<FINAL_ROBO_DAMAGERATE>0.15</FINAL_ROBO_DAMAGERATE>");
++            if (rate != std::string_view::npos) {
++                memcpy(entry+offset+rate+prefix.size(), "0.00", 4);
++                LOGFN("Solo Gaia: partner damage rate set to zero");
++                // Prevent the exposed heads from selecting the hidden state.
++                auto flag=xml.find("<TENTACLE_HIDDEN>1</TENTACLE_HIDDEN>");
++                if(flag!=xml.npos){
++                    entry[offset+flag+sizeof("<TENTACLE_HIDDEN>")-1]='0';
++                    LOGFN("Solo Gaia: tentacle hiding disabled");
++                }
++            }
++        }
++        if (payload == modelSize && offset >= 20 + sizeof(name) && !memcmp(entry+20, name, sizeof(name)))
++        {
++            auto mesh = entry + offset;
++            if (memcmp(mesh, "\x00\x15\x9e\x48\0\0\0\5", 8)) return;
++            static constexpr struct { uint32_t offset, bytes; } strips[] = {
++                {236, 8114},
++                {124932, 9678},
++                {273368, 17058},
++                {466452, 3412},
++                {507860, 1268},
++                {527500, 1880},
++                {557564, 2496},
++                {583712, 26},
++                {584468, 8576},
++                {715744, 6042},
++                {806340, 12008},
++                {938628, 3430},
++                {982084, 1566},
++                {1008548, 1246},
++                {1023784, 206},
++                {1026520, 1566},
++                {1052984, 4366},
++                {1112340, 4758},
++                {1181416, 3736},
++                {1238768, 2518},
++                {1276864, 2140},
++                {1303932, 3520},
++                {1342288, 10542},
++                {1386688, 1622}
++            };
++            for (auto strip : strips) memset(mesh + strip.offset, 0, strip.bytes);
++            LOGFN("Solo Gaia: hid partner mesh, {} strips", std::size(strips));
++            return;
++        }
++        pos += length;
++    }
++}
++#endif
++
+ // Hedgehog::Database::CDatabaseLoader::CCreateFromArchive::CreateCallback
+ PPC_FUNC_IMPL(__imp__sub_82E0B500);
+ PPC_FUNC(sub_82E0B500)
+ {
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    if (ctx.r6.u32 && ctx.r7.u32 >= 2447) {
++        auto start = PPC_LOAD_U32(ctx.r6.u32);
++        if (start && uint64_t(start) + ctx.r7.u32 <= 0x100000000ULL)
++            ApplySoloGaiaArchive(base + start, ctx.r7.u32, ArcadeMusic::soloGaia.load(std::memory_order_acquire));
++    }
++#endif
+     if (g_mods.empty())
+     {
+         __imp__sub_82E0B500(ctx, base);
+diff --git a/UnleashedRecomp/os/macos/logger_macos.cpp b/UnleashedRecomp/os/macos/logger_macos.cpp
+--- a/UnleashedRecomp/os/macos/logger_macos.cpp
++++ b/UnleashedRecomp/os/macos/logger_macos.cpp
+@@ -1,21 +1,70 @@
+ #include <os/logger.h>
+ #if TARGET_OS_IPHONE
+ #include <os/log.h>
++#include <user/paths.h>
++#include <cstdio>
++#include <mutex>
++
++namespace
++{
++    std::mutex g_diagnosticMutex;
++    FILE* g_diagnosticFile = nullptr;
++    size_t g_diagnosticBytes = 0;
++    constexpr size_t DiagnosticLimit = 4 * 1024 * 1024;
++}
+ #endif
+ void os::logger::Init()
+ {
++#if TARGET_OS_IPHONE
++    // Unified logging may discard messages during startup. Keep a bounded,
++    // app-owned copy retrievable through Files/AFC, including Metal's stderr.
++    std::lock_guard lock(g_diagnosticMutex);
++    const auto& directory = GetUserPath();
++    std::error_code ec;
++    std::filesystem::create_directories(directory, ec);
++    if (ec)
++        return;
++
++    for (const char* name : { "Sonic-Unleashed-diagnostic.log", "Sonic-Unleashed-stderr.log" })
++    {
++        const auto path = directory / name;
++        if (std::filesystem::is_regular_file(path, ec))
++            std::filesystem::copy_file(path, path.string() + ".previous",
++                std::filesystem::copy_options::overwrite_existing, ec);
++        ec.clear();
++    }
++
++    g_diagnosticFile = std::fopen((directory / "Sonic-Unleashed-diagnostic.log").c_str(), "w");
++    g_diagnosticBytes = 0;
++    if (std::freopen((directory / "Sonic-Unleashed-stderr.log").c_str(), "w", stderr))
++        std::setvbuf(stderr, nullptr, _IONBF, 0);
++#endif
+ }
+ 
+ void os::logger::Log(const std::string_view str, ELogType type, const char* func)
+ {
+     #if TARGET_OS_IPHONE
++        {
++            std::lock_guard lock(g_diagnosticMutex);
++            if (g_diagnosticFile && g_diagnosticBytes < DiagnosticLimit)
++            {
++                const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(
++                    std::chrono::steady_clock::now().time_since_epoch()).count();
++                const int count = std::fprintf(g_diagnosticFile, "%lld [%d] %s: %.*s\n",
++                    static_cast<long long>(milliseconds), static_cast<int>(type),
++                    func ? func : "*", static_cast<int>(str.size()), str.data());
++                if (count > 0)
++                    g_diagnosticBytes += static_cast<size_t>(count);
++                std::fflush(g_diagnosticFile);
++            }
++        }
+         if (func)
+         {
+-            os_log(OS_LOG_DEFAULT, "%{public}s: %{public}s", func, str.data());
++            os_log(OS_LOG_DEFAULT, "%{public}s: %{public}.*s", func, static_cast<int>(str.size()), str.data());
+         }
+         else
+         {
+-            os_log(OS_LOG_DEFAULT, "%{public}s", str.data());
++            os_log(OS_LOG_DEFAULT, "%{public}.*s", static_cast<int>(str.size()), str.data());
+         }
+     #else
+         if (func)
+diff --git a/UnleashedRecomp/patches/CGameModeStageTitle_patches.cpp b/UnleashedRecomp/patches/CGameModeStageTitle_patches.cpp
+--- a/UnleashedRecomp/patches/CGameModeStageTitle_patches.cpp
++++ b/UnleashedRecomp/patches/CGameModeStageTitle_patches.cpp
+@@ -7,7 +7,16 @@
+ {
+     auto pGameModeStageTitle = (SWA::CGameModeStageTitle*)g_memory.Translate(ctx.r3.u32);
+ 
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    // Keep idle title input/animation active without entering the attract movie.
++    pGameModeStageTitle->m_AdvertiseMovieWaitTime = 0;
++#endif
++
+     __imp__sub_825518B8(ctx, base);
++
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    pGameModeStageTitle->m_AdvertiseMovieWaitTime = 0;
++#endif
+ 
+     if (g_quitMessageOpen)
+         pGameModeStageTitle->m_AdvertiseMovieWaitTime = 0;
+diff --git a/UnleashedRecomp/patches/CHudPause_patches.cpp b/UnleashedRecomp/patches/CHudPause_patches.cpp
+--- a/UnleashedRecomp/patches/CHudPause_patches.cpp
++++ b/UnleashedRecomp/patches/CHudPause_patches.cpp
+@@ -5,8 +5,15 @@
+ #include <ui/options_menu.h>
+ #include <locale/locale.h>
+ #include <app.h>
++#ifdef UNLEASHED_RECOMP_IOS
++#include <gpu/performance_experiments.h>
++#endif
+ 
+ bool g_isClosed;
++extern void TitanMenuVisibility(bool);
++extern bool TitanLiveActive();
++extern void TitanAbandonStage();
++extern void TitanRestartCheckpoint();
+ 
+ float g_achievementMenuIntroTime = 0.0f;
+ constexpr float g_achievementMenuIntroThreshold = 3.0f;
+@@ -14,9 +21,50 @@
+ constexpr float g_achievementMenuOutroThreshold = 0.32f;
+ bool g_isAchievementMenuOutro = false;
+ 
++// Keep the native rows and their text rendering; exclude progression menus.
++PPC_FUNC_IMPL(__imp__sub_824AE690);
++PPC_FUNC(sub_824AE690)
++{
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    const auto* group = reinterpret_cast<Hedgehog::Base::CSharedString*>(base + ctx.r4.u32);
++    const auto* item = reinterpret_cast<Hedgehog::Base::CSharedString*>(base + ctx.r5.u32);
++    if (group->get() && std::string_view(group->get()) == "TopMenu")
++    {
++        const std::string_view name = item->get() ? item->get() : "";
++        if (name == "end_stage" || name == "ret_world" || name == "ret_title" || name == "end_mission")
++        {
++            guest_stack_var<Hedgehog::Base::CSharedString> quit("end_game");
++            ctx.r5.u32 = g_memory.MapVirtual(quit.get());
++            __imp__sub_824AE690(ctx, base);
++            return;
++        }
++        const auto* pause = reinterpret_cast<SWA::CHudPause*>(base + ctx.r3.u32);
++        if (name == "option" && (pause->m_Menu == SWA::eMenuType_Stage || pause->m_Menu == SWA::eMenuType_WorldMap))
++            return;
++        const bool stageRestart = name == "restart" && pause->m_Menu == SWA::eMenuType_Stage;
++        if (name != "continue" && name != "option" && name != "end_game" && !stageRestart)
++            return;
++    }
++#endif
++    __imp__sub_824AE690(ctx, base);
++}
++
+ void CHudPauseAddOptionsItemMidAsmHook(PPCRegister& pThis)
+ {
+     guest_stack_var<Hedgehog::Base::CSharedString> menu("TopMenu");
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    const auto* pause = reinterpret_cast<SWA::CHudPause*>(g_memory.Translate(pThis.u32));
++    // Retail omits this row for mission-style stages. The arcade pause menu
++    // supports restarting those stages too, through the same stage action.
++    if (pause->m_Menu == SWA::eMenuType_Stage &&
++        *reinterpret_cast<be<uint32_t>*>(g_memory.Translate(pThis.u32 + 0x198)) != 0)
++    {
++        guest_stack_var<Hedgehog::Base::CSharedString> restart("restart");
++        GuestToHostFunction<int>(sub_824AE690, pThis.u32, menu.get(), restart.get());
++    }
++    if (pause->m_Menu == SWA::eMenuType_Stage || pause->m_Menu == SWA::eMenuType_WorldMap)
++        return;
++#endif
+     guest_stack_var<Hedgehog::Base::CSharedString> name("option");
+ 
+     GuestToHostFunction<int>(sub_824AE690, pThis.u32, menu.get(), name.get());
+@@ -49,6 +97,7 @@
+             break;
+     }
+ 
++#if !defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
+     if (auto pInputState = SWA::CInputState::GetInstance())
+     {
+         if (pInputState->GetPadState().IsTapped(SWA::eKeyState_Select))
+@@ -62,9 +111,27 @@
+         }
+     }
+ 
++#endif
++
+     if (pHudPause->m_Status == SWA::eStatusType_Accept)
+     {
+-        if (cursorIndex == count - 2)
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++        if (pHudPause->m_Menu == SWA::eMenuType_Stage && cursorIndex == 1)
++        {
++            // The stage's secondary menu supplies the normal localized
++            // Restart confirmation, with No initially selected.
++            pHudPause->m_Action = SWA::eActionType_Restart;
++            pHudPause->m_Transition = SWA::eTransitionType_Quit;
++            return true;
++        }
++#endif
++        const bool optionsAllowed =
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++            pHudPause->m_Menu != SWA::eMenuType_Stage && pHudPause->m_Menu != SWA::eMenuType_WorldMap;
++#else
++            true;
++#endif
++        if (optionsAllowed && cursorIndex == count - 2)
+         {
+             OptionsMenu::Open(true, pHudPause->m_Menu);
+ 
+@@ -78,6 +145,7 @@
+         }
+         else if (cursorIndex == count - 1)
+         {
++            // Wait for the native confirmation before abandoning a fight.
+             pHudPause->m_Action = actionType;
+             pHudPause->m_Transition = transitionType;
+ 
+@@ -90,7 +158,13 @@
+ 
+ bool CHudPauseItemCountMidAsmHook(PPCRegister& pThis, PPCRegister& count)
+ {
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    const auto* pause = reinterpret_cast<SWA::CHudPause*>(g_memory.Translate(pThis.u32));
++    count.u32 = pause->m_Menu == SWA::eMenuType_Stage ? 3 :
++        pause->m_Menu == SWA::eMenuType_WorldMap ? 2 : 3;
++#else
+     count.u32 += 1;
++#endif
+ 
+     return InjectMenuBehaviour(pThis.u32, count.u32);
+ }
+@@ -126,6 +200,13 @@
+     }
+ 
+     auto pHudPause = (SWA::CHudPause*)g_memory.Translate(ctx.r3.u32);
++    if(TitanLiveActive() && pHudPause->m_Menu==SWA::eMenuType_Stage)
++        TitanMenuVisibility(pHudPause->m_IsVisible);
++#ifdef UNLEASHED_RECOMP_IOS
++    // Native Update gates on visibility (824B0960); IsShown is a delayed
++    // presentation/audio latch, not the pause menu's current visibility.
++    IOSPerformance::SetPaused(pHudPause->m_IsVisible);
++#endif
+     auto pInputState = SWA::CInputState::GetInstance();
+ 
+     g_achievementMenuIntroTime += App::s_deltaTime;
+@@ -170,6 +251,7 @@
+     {
+         g_achievementMenuIntroTime = 0;
+ 
++#if !defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
+         if (*SWA::SGlobals::ms_IsRenderHud && pHudPause->m_IsShown && !pHudPause->m_Submenu && pHudPause->m_Transition == SWA::eTransitionType_Undefined)
+         {
+             ButtonGuide::Open(Button("Achievements_Name", FLT_MAX, EButtonIcon::Back, EButtonAlignment::Left, EFontQuality::Low));
+@@ -180,7 +262,23 @@
+             ButtonGuide::Close();
+             g_isClosed = true;
+         }
++#endif
+ 
+         __imp__sub_824B0930(ctx, base);
+-    }
+-}
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++        // sub_824AA240 sets Hide on Yes, and returns to the list on No/Back.
++        // Consume only the confirmed action before the next guest update.
++        if (TitanLiveActive() && pHudPause->m_Menu == SWA::eMenuType_Stage &&
++            pHudPause->m_Submenu == 1 && pHudPause->m_Transition == SWA::eTransitionType_Hide)
++        {
++            if (pHudPause->m_Action == SWA::eActionType_Restart)
++            {
++                pHudPause->m_Action = SWA::eActionType_Continue;
++                TitanRestartCheckpoint();
++            }
++            else if (pHudPause->m_Action == SWA::eActionType_Return)
++                TitanAbandonStage();
++        }
++#endif
++    }
++}
+diff --git a/UnleashedRecomp/patches/CTitleStateIntro_patches.cpp b/UnleashedRecomp/patches/CTitleStateIntro_patches.cpp
+--- a/UnleashedRecomp/patches/CTitleStateIntro_patches.cpp
++++ b/UnleashedRecomp/patches/CTitleStateIntro_patches.cpp
+@@ -25,6 +25,11 @@
+ 
+ static bool ProcessQuitMessage()
+ {
++#if defined(UNLEASHED_RECOMP_IOS) && defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    g_quitMessageOpen = false;
++    g_quitMessageResult = -1;
++    return false;
++#endif
+     if (!g_quitMessageOpen)
+         return false;
+ 
+@@ -159,11 +164,13 @@
+     }
+     else if (!ProcessUpdateAvailableMessage() && !ProcessCorruptSaveMessage() && !ProcessCorruptAchievementsMessage() && !g_faderBegun)
+     {
++#if !defined(UNLEASHED_RECOMP_IOS) || !defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
+         if (auto pInputState = SWA::CInputState::GetInstance())
+         {
+             if (pInputState->GetPadState().IsTapped(SWA::eKeyState_B) && *pTime > 0.5f)
+                 g_quitMessageOpen = true;
+         }
++#endif
+ 
+         if (!ProcessQuitMessage())
+             __imp__sub_82587E50(ctx, base);
+diff --git a/UnleashedRecomp/patches/CTitleStateMenu_patches.cpp b/UnleashedRecomp/patches/CTitleStateMenu_patches.cpp
+--- a/UnleashedRecomp/patches/CTitleStateMenu_patches.cpp
++++ b/UnleashedRecomp/patches/CTitleStateMenu_patches.cpp
+@@ -14,6 +14,7 @@
+ static bool g_installMessageOpen = false;
+ static bool g_installMessageFaderBegun = false;
+ static int g_installMessageResult = -1;
++
+ 
+ #if TARGET_OS_IOS
+ #include <CoreFoundation/CoreFoundation.h>
+@@ -73,17 +74,26 @@
+     auto pGameDocument = SWA::CGameDocument::GetInstance();
+ 
+     auto pInputState = SWA::CInputState::GetInstance();
+-    auto& pPadState = pInputState->GetPadState();
++    auto& pPadState = const_cast<SWA::SPadState&>(pInputState->GetPadState());
+     auto isAccepted = pPadState.IsTapped(SWA::eKeyState_A) || pPadState.IsTapped(SWA::eKeyState_Start);
+ 
+     auto pContext = pTitleStateMenu->GetContextBase<SWA::CTitleStateMenu::CTitleStateMenuContext>();
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    // Keep the retail menu and its analogue-stick repeat/animation handling.
++    // The original entries 1 and 2 are Continue and Options respectively.
++    if (pContext->m_pTitleMenu->m_CursorIndex != 1 &&
++        pContext->m_pTitleMenu->m_CursorIndex != 2)
++        pContext->m_pTitleMenu->m_CursorIndex = 1;
++#endif
+     auto isNewGameIndex = pContext->m_pTitleMenu->m_CursorIndex == 0;
+     auto isOptionsIndex = pContext->m_pTitleMenu->m_CursorIndex == 2;
+     auto isInstallIndex = pContext->m_pTitleMenu->m_CursorIndex == 3;
+ 
+     // Always default to New Game with corrupted save data.
++#if !defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
+     if (App::s_isSaveDataCorrupt && pContext->m_pTitleMenu->m_CursorIndex == 1)
+         pContext->m_pTitleMenu->m_CursorIndex = 0;
++#endif
+ 
+     if (isNewGameIndex && isAccepted)
+     {
+@@ -144,5 +154,23 @@
+ 
+ void TitleMenuAddInstallOptionMidAsmHook(PPCRegister& r3)
+ {
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    r3.u32 = 0;
++#else
+     r3.u32 = 1;
++#endif
+ }
++
++// The retail cursor loop calls this predicate until it reaches an enabled row.
++// Restrict it here instead of replacing analogue-stick input with tapped bits.
++PPC_FUNC_IMPL(__imp__sub_82585440);
++PPC_FUNC(sub_82585440)
++{
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    auto* menu = reinterpret_cast<SWA::CTitleMenu*>(base + ctx.r3.u32);
++    const uint32_t index = menu->m_CursorIndex;
++    ctx.r3.u64 = index == 1 || index == 2;
++#else
++    __imp__sub_82585440(ctx, base);
++#endif
++}
+diff --git a/UnleashedRecomp/patches/aspect_ratio_patches.cpp b/UnleashedRecomp/patches/aspect_ratio_patches.cpp
+--- a/UnleashedRecomp/patches/aspect_ratio_patches.cpp
++++ b/UnleashedRecomp/patches/aspect_ratio_patches.cpp
+@@ -5,6 +5,9 @@
+ #include <ui/black_bar.h>
+ #include <gpu/video.h>
+ #include <xxHashMap.h>
++#include <set>
++#include <ui/arcade_country_caption.h>
++#include "arcade_selector.h"
+ 
+ #include "aspect_ratio_patches.h"
+ #include "camera_patches.h"
+@@ -78,16 +81,126 @@
+ 
+ static Mutex g_pathMutex;
+ static std::map<const void*, XXH64_hash_t> g_paths;
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++#include "arcade_music.h"
++extern bool TitanLiveActive();
++static std::set<XXH64_hash_t> g_dayGaugePaths, g_gaiaScorePaths, g_gaiaTotalPaths, g_gaiaNewRecords;
++extern bool TitanOnResults();
++extern bool TitanMenuActive();
++extern bool TitanFinishing();
++extern bool TitanSharedGauge();
++extern void TitanShieldHUD();
++static std::set<XXH64_hash_t> g_titanGaugePaths;
++static std::set<XXH64_hash_t> g_titanTimePaths;
++static std::set<XXH64_hash_t> g_titanHiddenPaths;
++static std::set<XXH64_hash_t> g_arcadeHiddenTitlePaths;
++static std::set<XXH64_hash_t> g_arcadeCountryCaptionPaths;
++#endif
+ 
+ static XXH64_hash_t HashStr(const std::string_view& value)
+ {
+     return XXH3_64bits(value.data(), value.size());
+ }
++
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++static bool IsArcadeRedundantDecoration(const std::string_view& value)
++{
++    // Hide the entire partner gauge, including its separately drawn label.
++    if (value == "ui_playscreen_su/gaia_gauge" ||
++        value.starts_with("ui_playscreen_su/gaia_gauge/"))
++        return true;
++    // CHudMedalForPause creates u_info (824A9C88). Its slash and bar casts
++    // are siblings of the hidden numbers, so hide the entire medal scene.
++    if ((value.starts_with("ui_playscreen/") || value.starts_with("ui_playscreen_ev/")) &&
++        (value.ends_with("/u_info") || value.find("/u_info/") != std::string_view::npos))
++        return true;
++    // The native globe reticle creates four cts_cursor scenes and a separate
++    // cts_cursor_effect (8256CD14..8256CE1C). Do not hide generic cursor or
++    // active_parts nodes: they also supply the country header and list highlight.
++    return value.starts_with("ui_worldmap/") &&
++        (value.ends_with("/cts_cursor") || value.find("/cts_cursor/") != std::string_view::npos ||
++         value.ends_with("/cts_cursor_effect") || value.find("/cts_cursor_effect/") != std::string_view::npos);
++}
++#endif
+ 
+ static void EmplacePath(const void* key, const std::string_view& value)
+ {
+     std::lock_guard lock(g_pathMutex);
+     g_paths.emplace(key, HashStr(value));
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    if (value.starts_with("ui_playscreen/so_ringenagy_gauge") || value.starts_with("ui_playscreen/so_speed_gauge") ||
++        value.starts_with("ui_playscreen/gauge_frame") || value.starts_with("ui_playscreen/ring_count") ||
++        value.starts_with("ui_playscreen/ring_get") || value.starts_with("ui_playscreen/add/speed_count"))
++        g_dayGaugePaths.insert(HashStr(value));
++    if ((value.starts_with("ui_playscreen") || value.starts_with("ui_missionscreen/")) &&
++        (value.find("/score_count") != std::string_view::npos || value.find("/score_plus") != std::string_view::npos))
++        g_gaiaScorePaths.insert(HashStr(value));
++    if (value.starts_with("ui_result/main/result_num_6") ||
++        value.starts_with("ui_result_ex/main/number/result_num_1/position_6"))
++    {
++        if (value.find("/num_bg") == std::string_view::npos)
++            g_gaiaTotalPaths.insert(HashStr(value));
++    }
++    if (value.starts_with("ui_result/newRecode/") || value.starts_with("ui_result_ex/newRecode/"))
++        g_gaiaNewRecords.insert(HashStr(value));
++    if(value.starts_with("ui_playscreen_su/su_sonic_gauge"))
++        g_titanGaugePaths.insert(HashStr(value));
++    // The shield clock already advances on the stage's time base. Keep its
++    // CSD scene, including the native digits, between the two encounters.
++    if(value.starts_with("ui_playscreen/time_count"))
++        g_titanTimePaths.insert(HashStr(value));
++    else if((value.starts_with("ui_playscreen") && !value.starts_with("ui_playscreen_su/su_sonic_gauge")) ||
++        value.starts_with("ui_enemygauge") || value.starts_with("ui_qte") || value.starts_with("ui_lcursor"))
++        g_titanHiddenPaths.insert(HashStr(value));
++    if (IsArcadeRedundantDecoration(value))
++        g_arcadeHiddenTitlePaths.insert(HashStr(value));
++    // Names come from the retail ui_title.yncp, not a replacement overlay.
++    if (value.starts_with("ui_worldmap/") && value.find("/cts_name_2/") != std::string_view::npos &&
++        (value.ends_with("/img_1") || value.ends_with("/img_2")))
++        g_arcadeCountryCaptionPaths.insert(HashStr(value));
++    // Include descendants so child draw modifiers cannot restore a hidden row.
++    if (value.starts_with("ui_title/") &&
++        (value.ends_with("/new_game") || value.find("/new_game/") != std::string_view::npos ||
++         value.ends_with("/install") || value.find("/install/") != std::string_view::npos))
++        g_arcadeHiddenTitlePaths.insert(HashStr(value));
++    // The arcade selector has no interactive planet backdrop.
++    if (value.starts_with("ui_worldmap/") &&
++        (value.find("/worldmap_background") != std::string_view::npos ||
++         value.starts_with("ui_worldmap/contents/info/")))
++        g_arcadeHiddenTitlePaths.insert(HashStr(value));
++    // Keep the native Select prompt; Back is deliberately unavailable here.
++    if (value.starts_with("ui_worldmap/footer/") &&
++        (value.ends_with("/btn_X") || value.ends_with("/btn_X_txt") ||
++         value.find("/btn_X/") != std::string_view::npos ||
++         value.find("/btn_X_txt/") != std::string_view::npos ||
++         value.ends_with("/btn_B") || value.ends_with("/btn_B_txt") ||
++         value.find("/btn_B/") != std::string_view::npos ||
++         value.find("/btn_B_txt/") != std::string_view::npos))
++        g_arcadeHiddenTitlePaths.insert(HashStr(value));
++    // Day stages and missions use separate HUD projects. Each player_count
++    // scene owns both the lives number and the Sonic head icon.
++    if (value == "ui_playscreen/player_count" || value.starts_with("ui_playscreen/player_count/") ||
++        value == "ui_missionscreen/player_count" || value.starts_with("ui_missionscreen/player_count/"))
++        g_arcadeHiddenTitlePaths.insert(HashStr(value));
++    // Remove entire medal groups, including their child counters, from native UI.
++    if ((value.starts_with("ui_worldmap/") || value.starts_with("ui_playscreen/") ||
++         value.starts_with("ui_playscreen_ev/") || value.starts_with("ui_pause/")) &&
++        (value.find("/cts_parts_sun_moon") != std::string_view::npos ||
++         value.find("medal") != std::string_view::npos ||
++         value.find("/s_num_deno") != std::string_view::npos ||
++         value.find("/s_num_nume") != std::string_view::npos ||
++         value.find("/m_num_deno") != std::string_view::npos ||
++         value.find("/m_num_nume") != std::string_view::npos ||
++         value.find("/num_deno_m") != std::string_view::npos ||
++         value.find("/num_nume_m") != std::string_view::npos ||
++         value.find("/num_deno_s") != std::string_view::npos ||
++         value.find("/num_nume_s") != std::string_view::npos ||
++         value.find("/moon_position") != std::string_view::npos ||
++         value.find("/sun_position") != std::string_view::npos ||
++         value.find("/medal_get_s") != std::string_view::npos ||
++         value.find("/medal_get_m") != std::string_view::npos))
++        g_arcadeHiddenTitlePaths.insert(HashStr(value));
++#endif
+ }
+ 
+ static void TraverseCast(Chao::CSD::Scene* scene, uint32_t castNodeIndex, Chao::CSD::CastNode* castNode, uint32_t castIndex, const std::string& parentPath)
+@@ -257,7 +370,7 @@
+ PPC_FUNC(sub_8258B558)
+ {
+     auto r3 = ctx.r3;
+-    __imp__sub_8258B558(ctx, base);
++    ArcadeWorldMapUpdate(ctx, base);
+ 
+     uint32_t worldMapSimpleInfo = PPC_LOAD_U32(r3.u32 + 0x70);
+     if (worldMapSimpleInfo != NULL)
+@@ -355,6 +468,8 @@
+     CONTROL_TUTORIAL = 1 << 22,
+ 
+     LOADING_ARROW = 1 << 23,
++    ARCADE_COUNTRY_CAPTION = 1 << 24,
++    GAIA_RECORD = 1 << 25,
+ };
+ 
+ struct CsdModifier
+@@ -801,6 +916,28 @@
+             return {};
+ 
+         path = findResult->second;
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++        if (TitanOnResults() && g_gaiaNewRecords.contains(path)) return CsdModifier{ GAIA_RECORD };
++        if (ArcadeMusic::superGaia.load(std::memory_order_relaxed) && ArcadeMusic::soloGaia.load() &&
++            g_dayGaugePaths.contains(path)) return CsdModifier{ SKIP };
++        if (((ArcadeMusic::soloGaia.load() || TitanLiveActive()) && g_gaiaScorePaths.contains(path)) ||
++            (TitanOnResults() && g_gaiaTotalPaths.contains(path)))
++            return CsdModifier{ SKIP };
++        if ((TitanOnResults() || TitanLiveActive() || ArcadeMusic::superGaia.load(std::memory_order_relaxed)) &&
++            g_titanGaugePaths.contains(path))
++        {
++            if (TitanOnResults() || (TitanLiveActive() && (TitanMenuActive() || TitanSharedGauge())))
++                return CsdModifier{ SKIP };
++            if (!TitanLiveActive() && ArcadeMusic::soloGaia.load())
++                TitanShieldHUD();
++        }
++        if ((TitanOnResults() || (TitanLiveActive() && (TitanMenuActive() || TitanFinishing()))) && g_titanTimePaths.contains(path))
++            return CsdModifier{ SKIP };
++        if (g_arcadeHiddenTitlePaths.contains(path) || (TitanLiveActive() && g_titanHiddenPaths.contains(path)))
++            return CsdModifier{ SKIP };
++        if (g_arcadeCountryCaptionPaths.contains(path))
++            return CsdModifier{ ARCADE_COUNTRY_CAPTION };
++#endif
+     }
+ 
+     auto findResult = g_modifiers.find(path);
+@@ -931,6 +1068,9 @@
+         modifier = g_sceneModifier.value();
+     }
+ 
++    // Time and Total share a record sprite. Keep it on the time row only.
++    if ((modifier.flags & GAIA_RECORD) && *reinterpret_cast<be<float>*>(base+ctx.r4.u32+4)>400.f)
++        return;
+     if ((modifier.flags & SKIP) != 0)
+     {
+         return;
+@@ -1134,6 +1274,19 @@
+         BlackBar::g_loadingBlackBarMax = ImVec2{ position[0], position[1] };
+     }
+ 
++    if ((modifier.flags & ARCADE_COUNTRY_CAPTION) != 0 && ctx.r5.u32 >= 4)
++    {
++        float left = FLT_MAX, top = FLT_MAX, right = -FLT_MAX, bottom = -FLT_MAX;
++        for (uint32_t i = 0; i < ctx.r5.u32; ++i)
++        {
++            auto point = getPosition(i);
++            left = std::min(left, float(point[0])); right = std::max(right, float(point[0]));
++            top = std::min(top, float(point[1])); bottom = std::max(bottom, float(point[1]));
++        }
++        ArcadeCountryCaption::Queue(left, top, right, bottom, stack[0xB]);
++        ctx.r1.u32 += size;
++        return;
++    }
+     if ((modifier.flags & REPEAT_LEFT) != 0)
+     {
+         float width = *getPosition(2) - *getPosition(0);
+diff --git a/UnleashedRecomp/patches/audio_patches.cpp b/UnleashedRecomp/patches/audio_patches.cpp
+--- a/UnleashedRecomp/patches/audio_patches.cpp
++++ b/UnleashedRecomp/patches/audio_patches.cpp
+@@ -3,6 +3,7 @@
+ #include <os/media.h>
+ #include <os/version.h>
+ #include <patches/audio_patches.h>
++#include <gpu/titan_mix.h>
+ #include <api/SWA.h>
+ 
+ int AudioPatches::m_isAttenuationSupported = -1;
+@@ -60,7 +61,13 @@
+         *pMusicVolume = Config::MusicVolume;
+     }
+ 
+-    *pEffectsVolume = Config::EffectsVolume;
++    // The shield director remains loaded for Titan. Suppress its stray
++    // gameplay effects separately from the uninterrupted native score.
++    extern bool TitanLiveActive();
++    extern bool TitanMenuActive();
++    static TitanMix::StageEffects stage;
++    *pEffectsVolume = float(Config::EffectsVolume) *
++        stage.update(deltaTime, TitanLiveActive(), TitanMenuActive());
+ }
+ 
+ // Stub volume setter.
+diff --git a/UnleashedRecomp/patches/misc_patches.cpp b/UnleashedRecomp/patches/misc_patches.cpp
+--- a/UnleashedRecomp/patches/misc_patches.cpp
++++ b/UnleashedRecomp/patches/misc_patches.cpp
+@@ -1,3 +1,6 @@
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++#include <patches/arcade_music.h>
++#endif
+ #include <api/SWA.h>
+ #include <ui/game_window.h>
+ #include <user/achievement_manager.h>
+@@ -11,6 +14,9 @@
+ 
+ bool DisableHintsMidAsmHook()
+ {
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    if (ArcadeMusic::soloGaia.load(std::memory_order_relaxed)) return true;
++#endif
+     return !Config::Hints;
+ }
+ 
+@@ -20,7 +26,11 @@
+ {
+     auto pPerfectDarkGaiaChipHintName = (xpointer<char>*)g_memory.Translate(0x8338EF10);
+ 
+-    strcpy(pPerfectDarkGaiaChipHintName->get(), Config::Hints ? "V_CHP_067\0" : "end\0");
++    bool allowHint = Config::Hints;
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    allowHint &= !ArcadeMusic::soloGaia.load(std::memory_order_relaxed);
++#endif
++    strcpy(pPerfectDarkGaiaChipHintName->get(), allowHint ? "V_CHP_067\0" : "end\0");
+ 
+     __imp__sub_82AC36E0(ctx, base);
+ }
+@@ -41,7 +51,11 @@
+ 
+ bool DisableDLCIconMidAsmHook()
+ {
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    return true;
++#else
+     return Config::DisableDLCIcon;
++#endif
+ }
+ 
+ void WerehogBattleMusicMidAsmHook(PPCRegister& r11)
+@@ -114,8 +128,13 @@
+ PPC_FUNC_IMPL(__imp__sub_82586698);
+ PPC_FUNC(sub_82586698)
+ {
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    // Skip the acknowledgement, not the actual autosave operation.
++    *(bool*)g_memory.Translate(0x83367BC2) = true;
++#else
+     if (Config::DisableAutoSaveWarning)
+         *(bool*)g_memory.Translate(0x83367BC2) = true;
++#endif
+ 
+     __imp__sub_82586698(ctx, base);
+ }
+diff --git a/UnleashedRecomp/patches/player_patches.cpp b/UnleashedRecomp/patches/player_patches.cpp
+--- a/UnleashedRecomp/patches/player_patches.cpp
++++ b/UnleashedRecomp/patches/player_patches.cpp
+@@ -4,12 +4,129 @@
+ #include <os/logger.h>
+ #include <app.h>
+ #include <sdl_events.h>
++#include <cpu/guest_stack_var.h>
+ 
+ static uint32_t g_lastEnemyScore;
+ static uint32_t g_lastTrickScore;
+ static float g_lastDarkGaiaEnergy;
+ static bool g_isUnleashCancelled;
+ 
++namespace
++{
++    thread_local bool arcadeRankCompletionQueued = false;
++    struct ArcadeGuestSharedPtr { be<uint32_t> object{}; be<uint32_t> control{}; };
++}
++
++// At the rank screen's accepted Next branch, send exactly the stage-mode 10
++// completion message used by CHudStatus after leaving EXP allocation
++// (824A891C..824A89A0). This skips creation of both post-rank menus while
++// retaining the native stage completion/save/return sequence.
++bool ArcadeFinishRankMidAsmHook(PPCRegister& document)
++{
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    arcadeRankCompletionQueued = false;
++    guest_stack_var<ArcadeGuestSharedPtr> application;
++    GuestToHostFunction<uint32_t>(sub_824ED808, application.get());
++    if (!application.get()->object)
++    {
++        GuestToHostFunction<void>(sub_82DF9958, application.get());
++        return false;
++    }
++    const auto recipient = GuestToHostFunction<uint32_t>(sub_824EC498, uint32_t(application.get()->object));
++    guest_stack_var<be<uint32_t>> mode(10);
++    guest_stack_var<ArcadeGuestSharedPtr> message;
++    GuestToHostFunction<uint32_t>(sub_8230BBE8, message.get(), mode.get());
++    if (message.get()->object && recipient)
++    {
++        GuestToHostFunction<void>(sub_82E61A78, document.u32 + 0x28,
++            uint32_t(0x8202DC8C), uint32_t(0x26E), recipient, message.get(), 0.0f);
++        arcadeRankCompletionQueued = true;
++        LOGN("Arcade gameplay: rank accepted; native completion skips medals and EXP");
++    }
++    if (message.get()->control)
++        GuestToHostFunction<void>(sub_822C0890, uint32_t(message.get()->control));
++    GuestToHostFunction<void>(sub_82DF9958, application.get());
++    return arcadeRankCompletionQueued;
++#else
++    return false;
++#endif
++}
++
++bool ArcadeSkipRankPauseMidAsmHook()
++{
++    // The original rank path pauses the document for the medal/EXP menus.
++    // Do not pause when those menus were bypassed. Consume this flag once.
++    const bool queued = arcadeRankCompletionQueued;
++    arcadeRankCompletionQueued = false;
++    return queued;
++}
++
++// This entire native routine only grants the 100-ring extra life and its
++// notification/sound; the caller has already updated the real ring count.
++PPC_FUNC_IMPL(__imp__sub_8230C9E8);
++PPC_FUNC(sub_8230C9E8)
++{
++#if !defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    __imp__sub_8230C9E8(ctx, base);
++#endif
++}
++
++// Native daytime upgrade getters, also used when constructing Sonic's context
++// (82321830). SkillParameter.xml caps these at Speed 11 / RingEnergy 6.
++// These are LEVELS, not the live boost amount; drain/refill code is untouched.
++PPC_FUNC_IMPL(__imp__sub_8251A1C8);
++PPC_FUNC(sub_8251A1C8)
++{
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    const uint32_t data = PPC_LOAD_U32(ctx.r3.u32 + 0x94);
++    PPC_STORE_U32(data + 0x85F0, 11);
++#endif
++    __imp__sub_8251A1C8(ctx, base);
++}
++
++PPC_FUNC_IMPL(__imp__sub_8251A228);
++PPC_FUNC(sub_8251A228)
++{
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    const uint32_t data = PPC_LOAD_U32(ctx.r3.u32 + 0x94);
++    PPC_STORE_U32(data + 0x85F8, 6);
++#endif
++    __imp__sub_8251A228(ctx, base);
++}
++
++static bool ShouldSaveStageScore()
++{
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    return true;
++#else
++    return Config::SaveScoreAtCheckpoints;
++#endif
++}
++
++// The retail setters cap life counts above 99. Presenting 100 to their compare
++// instructions makes both setters execute their existing "store 99" path on
++// every call, including calls made after a death.
++void ArcadeForceLivesMidAsmHook(PPCRegister& r11)
++{
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    r11.u32 = 100;
++#endif
++}
++
++void ArcadeHideLivesMidAsmHook(PPCRegister& r31)
++{
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    auto pHud = (SWA::CHudSonicStage*)g_memory.Translate(r31.u32);
++    if (!pHud)
++        return;
++
++    if (pHud->m_rcPlayerCount)
++        pHud->m_rcPlayerCount->SetHideFlag(true);
++    if (pHud->m_rcExpCount)
++        pHud->m_rcExpCount->SetHideFlag(true);
++#endif
++}
++
+ /* Hook function for when checkpoints are activated
+    to preserve the current checkpoint score. */
+ PPC_FUNC_IMPL(__imp__sub_82624308);
+@@ -17,7 +134,7 @@
+ {
+     __imp__sub_82624308(ctx, base);
+ 
+-    if (!Config::SaveScoreAtCheckpoints)
++    if (!ShouldSaveStageScore())
+         return;
+ 
+     if (auto pGameDocument = SWA::CGameDocument::GetInstance())
+@@ -29,22 +146,39 @@
+     }
+ }
+ 
+-/* Hook function that resets the score
+-   and restore the last checkpoint score. */
++/* Hook function that resets score. Restore the last checkpoint score in the
++   normal build, or the complete pre-death score in the arcade build. */
+ PPC_FUNC_IMPL(__imp__sub_8245F048);
+ PPC_FUNC(sub_8245F048)
+ {
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    uint32_t enemyScoreBeforeReset = 0;
++    uint32_t trickScoreBeforeReset = 0;
++    if (auto pGameDocument = SWA::CGameDocument::GetInstance())
++    {
++        enemyScoreBeforeReset = pGameDocument->m_pMember->m_ScoreInfo.EnemyScore;
++        trickScoreBeforeReset = pGameDocument->m_pMember->m_ScoreInfo.TrickScore;
++    }
++#endif
++
+     __imp__sub_8245F048(ctx, base);
+ 
+-    if (!Config::SaveScoreAtCheckpoints)
++    if (!ShouldSaveStageScore())
+         return;
+ 
+     if (auto pGameDocument = SWA::CGameDocument::GetInstance())
+     {
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++        // Arcade deaths retain everything earned since the previous spawn,
++        // not merely the score that existed at the last checkpoint.
++        pGameDocument->m_pMember->m_ScoreInfo.EnemyScore = enemyScoreBeforeReset;
++        pGameDocument->m_pMember->m_ScoreInfo.TrickScore = trickScoreBeforeReset;
++#else
+         LOGFN("Score: {}", g_lastEnemyScore + g_lastTrickScore);
+ 
+         pGameDocument->m_pMember->m_ScoreInfo.EnemyScore = g_lastEnemyScore;
+         pGameDocument->m_pMember->m_ScoreInfo.TrickScore = g_lastTrickScore;
++#endif
+     }
+ }
+ 
+@@ -52,6 +186,18 @@
+ {
+     g_lastEnemyScore = 0;
+     g_lastTrickScore = 0;
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    // This hook is immediately before the explicit-restart call to 8245F048
++    // at 82304374. Clear its live snapshot too: the arcade reset wrapper
++    // otherwise restores the pre-restart score as though this were a death.
++    // No sticky flag: subsequent deaths must still retain their earned score.
++    if (auto document = SWA::CGameDocument::GetInstance())
++    {
++        document->m_pMember->m_ScoreInfo.EnemyScore = 0;
++        document->m_pMember->m_ScoreInfo.TrickScore = 0;
++    }
++    LOGN("Arcade gameplay: explicit restart clears live and checkpoint score");
++#endif
+ }
+ 
+ // Dark Gaia energy change hook.
+diff --git a/UnleashedRecomp/patches/resident_patches.cpp b/UnleashedRecomp/patches/resident_patches.cpp
+--- a/UnleashedRecomp/patches/resident_patches.cpp
++++ b/UnleashedRecomp/patches/resident_patches.cpp
+@@ -5,6 +5,9 @@
+ #include <user/persistent_storage_manager.h>
+ #include <user/config.h>
+ #include <app.h>
++#ifdef UNLEASHED_RECOMP_IOS
++#include <gpu/performance_experiments.h>
++#endif
+ 
+ // SWA::Message::MsgRequestStartLoading::Impl
+ PPC_FUNC_IMPL(__imp__sub_824DCF38);
+@@ -13,6 +16,9 @@
+     auto pLoading = (SWA::CLoading*)g_memory.Translate(ctx.r3.u32);
+ 
+     App::s_isLoading = true;
++#ifdef UNLEASHED_RECOMP_IOS
++    IOSPerformance::SetLoading(true);
++#endif
+ 
+     if (ctx.r4.u32 == SWA::eLoadingDisplayType_WerehogMovie)
+     {
+@@ -74,7 +80,18 @@
+     __imp__sub_824DAB60(ctx, base);
+ 
+     if (!pLoading->m_LoadingDisplayType)
++    {
++#ifdef UNLEASHED_RECOMP_IOS
++        if (IOSPerformance::IsLoading())
++        {
++            const auto document = SWA::CGameDocument::GetInstance();
++            IOSPerformance::ObserveStage(document && document->m_pMember
++                ? document->m_pMember->m_StageName.c_str() : nullptr);
++            IOSPerformance::SetLoading(false);
++        }
++#endif
+         App::s_isLoading = false;
++    }
+ }
+ 
+ // Load voice language files.
+diff --git a/UnleashedRecomp/patches/video_patches.cpp b/UnleashedRecomp/patches/video_patches.cpp
+--- a/UnleashedRecomp/patches/video_patches.cpp
++++ b/UnleashedRecomp/patches/video_patches.cpp
+@@ -66,7 +66,8 @@
+ 
+ bool MotionBlurMidAsmHook()
+ {
+-    return Config::MotionBlur != EMotionBlur::Off;
++    extern bool TitanLiveActive();
++    return !TitanLiveActive() && Config::MotionBlur != EMotionBlur::Off;
+ }
+ 
+ // Hedgehog::MirageDebug::PrepareRenderPrimitive2D
+diff --git a/UnleashedRecomp/res/ios/iOSBundleInfo.plist.in b/UnleashedRecomp/res/ios/iOSBundleInfo.plist.in
+--- a/UnleashedRecomp/res/ios/iOSBundleInfo.plist.in
++++ b/UnleashedRecomp/res/ios/iOSBundleInfo.plist.in
+@@ -6,36 +6,87 @@
+         <key>CFBundleDevelopmentRegion</key>
+         <string>en</string>
+         <key>CFBundleExecutable</key>
+-        <string>Unleashed Recompiled iOS</string>
++        <string>Sonic Unleashed</string>
+         <key>CFBundleIdentifier</key>
+         <string>hedge-dev.UnleashedRecomp</string>
++        <key>CFBundleInfoDictionaryVersion</key>
++        <string>6.0</string>
+         <key>CFBundleName</key>
+-        <string>Unleashed Recompiled</string>
++        <string>Sonic Unleashed</string>
+         <key>CFBundlePackageType</key>
+         <string>APPL</string>
++        <key>CFBundleSupportedPlatforms</key>
++        <array>
++            <string>iPhoneOS</string>
++        </array>
+         <key>CFBundleShortVersionString</key>
+         <string>@IOS_BUNDLE_VERSION@</string>
+         <key>CFBundleVersion</key>
+         <string>@IOS_BUNDLE_VERSION@</string>
+         <key>MinimumOSVersion</key>
+-        <string>@IOS_DEPLOYMENT_TARGET@</string>
++        <string>@CMAKE_OSX_DEPLOYMENT_TARGET@</string>
+         <key>UIDeviceFamily</key>
+         <array>
+             <integer>1</integer>
+             <integer>2</integer>
+         </array>
+         <key>CFBundleDisplayName</key>
+-        <string>Unleashed Recompiled</string>
+-        <key>CFBundleIconName</key>
+-        <string>AppIcon</string>
++        <string>Sonic Unleashed</string>
++        <key>CFBundleIconFiles</key>
++        <array>
++            <string>Icon-20</string>
++            <string>Icon-29</string>
++            <string>Icon-40</string>
++            <string>Icon-60</string>
++            <string>Icon-76</string>
++        </array>
++        <key>CFBundleIcons</key>
++        <dict>
++            <key>CFBundlePrimaryIcon</key>
++            <dict>
++                <key>CFBundleIconFiles</key>
++                <array>
++                    <string>Icon-20</string>
++                    <string>Icon-29</string>
++                    <string>Icon-40</string>
++                    <string>Icon-60</string>
++                </array>
++            </dict>
++        </dict>
++        <key>CFBundleIcons~ipad</key>
++        <dict>
++            <key>CFBundlePrimaryIcon</key>
++            <dict>
++                <key>CFBundleIconFiles</key>
++                <array>
++                    <string>Icon-20</string>
++                    <string>Icon-29</string>
++                    <string>Icon-40</string>
++                    <string>Icon-76</string>
++                    <string>Icon-83.5</string>
++                </array>
++            </dict>
++        </dict>
++        <key>LSRequiresIPhoneOS</key>
++        <true />
++        <key>UIRequiredDeviceCapabilities</key>
++        <array>
++            <string>arm64</string>
++        </array>
+         <key>UIFileSharingEnabled</key>
+-        <true />
++        <false />
+         <key>LSSupportsOpeningDocumentsInPlace</key>
+-        <true />
++        <false />
+         <key>NSDocumentsFolderUsageDescription</key>
+         <string>Allows access to game files and user-provided content.</string>
+         <key>UIApplicationSupportsIndirectInputEvents</key>
+         <true />
++        <key>UILaunchScreen</key>
++        <dict />
++        <key>UIStatusBarHidden</key>
++        <true />
++        <key>UIViewControllerBasedStatusBarAppearance</key>
++        <false />
+         <key>LSSupportsGameMode</key>
+         <true />
+         <key>LSApplicationCategoryType</key>
+diff --git a/UnleashedRecomp/res/version.txt b/UnleashedRecomp/res/version.txt
+--- a/UnleashedRecomp/res/version.txt
++++ b/UnleashedRecomp/res/version.txt
+@@ -1,4 +1,4 @@
+ VERSION_MILESTONE=""
+ VERSION_MAJOR=1
+ VERSION_MINOR=0
+-VERSION_REVISION=3
++VERSION_REVISION=19
+diff --git a/UnleashedRecomp/ui/game_window.cpp b/UnleashedRecomp/ui/game_window.cpp
+--- a/UnleashedRecomp/ui/game_window.cpp
++++ b/UnleashedRecomp/ui/game_window.cpp
+@@ -6,6 +6,9 @@
+ #include <app.h>
+ #include <sdl_listener.h>
+ #include <SDL_syswm.h>
++#ifdef UNLEASHED_RECOMP_IOS
++#include <gpu/performance_experiments.h>
++#endif
+ 
+ #if _WIN32
+ #include <dwmapi.h>
+@@ -35,11 +38,17 @@
+     {
+         case SDL_APP_WILLENTERBACKGROUND:
+         {
++#ifdef UNLEASHED_RECOMP_IOS
++            IOSPerformance::SetSuspended(true);
++#endif
+             Video::HandleApplicationBackgroundState(true);
+             break;
+         }
+ 
+         case SDL_APP_DIDENTERFOREGROUND: {
++#ifdef UNLEASHED_RECOMP_IOS
++            IOSPerformance::SetSuspended(false);
++#endif
+             Video::HandleApplicationBackgroundState(false);
+             break;
+         }
+@@ -170,6 +179,11 @@
+ {
+ #ifdef __linux__
+     SDL_SetHint("SDL_APP_ID", "io.github.hedge_dev.unleashedrecomp");
++#endif
++
++#ifdef UNLEASHED_RECOMP_IOS
++    SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2");
++    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+ #endif
+ 
+     if (SDL_VideoInit(sdlVideoDriver) != 0 && sdlVideoDriver)
+@@ -345,6 +359,12 @@
+ 
+ bool GameWindow::SetFullscreen(bool isEnabled)
+ {
++#ifdef UNLEASHED_RECOMP_IOS
++    // UIKit has no useful windowed game mode. Keep the SDL surface attached to
++    // the entire native display even if a persisted desktop setting says no.
++    isEnabled = true;
++#endif
++
+     if (isEnabled)
+     {
+         SDL_SetWindowFullscreen(s_pWindow, SDL_WINDOW_FULLSCREEN_DESKTOP);
+@@ -446,8 +466,12 @@
+     if (Config::WindowState == EWindowState::Maximised)
+         flags |= SDL_WINDOW_MAXIMIZED;
+ 
++#ifdef UNLEASHED_RECOMP_IOS
++    flags |= SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_BORDERLESS;
++#else
+     if (Config::Fullscreen)
+         flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
++#endif
+ 
+ #ifdef SDL_VULKAN_ENABLED
+     flags |= SDL_WINDOW_VULKAN;
+diff --git a/UnleashedRecomp/ui/options_menu.cpp b/UnleashedRecomp/ui/options_menu.cpp
+--- a/UnleashedRecomp/ui/options_menu.cpp
++++ b/UnleashedRecomp/ui/options_menu.cpp
+@@ -442,13 +442,8 @@
+     g_canReset = false;
+ }
+ 
+-static bool DrawCategories()
+-{
+-    double motion = g_isStage ? 1.0 : ComputeMotion(g_appearTime, CONTAINER_CATEGORY_TIME, CONTAINER_CATEGORY_DURATION);
+-
+-    if (motion == 0.0)
+-        return false;
+-
++static void UpdateCategory()
++{
+     auto inputState = SWA::CInputState::GetInstance();
+ 
+     bool moveLeft = !g_lockedOnOption && inputState->GetPadState().IsTapped(SWA::eKeyState_LeftBumper);
+@@ -472,6 +467,12 @@
+         ResetSelection();
+         Game_PlaySound("sys_actstg_score");
+     }
++}
++
++static bool DrawCategories(double motion)
++{
++    if (motion == 0.0)
++        return false;
+ 
+     auto drawList = ImGui::GetBackgroundDrawList();
+     auto clipRectMin = drawList->GetClipRectMin();
+@@ -1204,88 +1205,113 @@
+     ResetGradient();
+ }
+ 
++static constexpr float OPTION_ROW_GRIDS = 6.0f;
++static constexpr float OPTION_CLIP_PADDING = 5.0f;
++
++static void VisitConfigOptions(auto&& visit)
++{
++#if !defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    bool isStage = OptionsMenu::s_pauseMenuType == SWA::eMenuType_Stage || OptionsMenu::s_pauseMenuType == SWA::eMenuType_Hub;
++#endif
++    auto cmnReason = &Localise("Options_Desc_NotAvailable");
++
++    // TODO: Don't use raw numbers here!
++    switch (g_categoryIndex)
++    {
++        case 0: // SYSTEM
++            visit(&Config::Language, !OptionsMenu::s_isPause, cmnReason);
++            visit(&Config::VoiceLanguage, OptionsMenu::s_pauseMenuType == SWA::eMenuType_WorldMap, cmnReason);
++#if !defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++            visit(&Config::Subtitles, true);
++            visit(&Config::Hints, !isStage, cmnReason);
++            visit(&Config::ControlTutorial, !isStage, cmnReason);
++            visit(&Config::AchievementNotifications, true);
++            visit(&Config::TimeOfDayTransition, !Config::UseArrowsForTimeOfDayTransition);
++#endif
++            break;
++
++        case 1: // INPUT
++            visit(&Config::HorizontalCamera, true);
++            visit(&Config::VerticalCamera, true);
++#if !defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++            visit(&Config::Vibration, true);
++            visit(&Config::AllowBackgroundInput, true);
++            visit(&Config::ControllerIcons, true);
++#endif
++            break;
++
++        case 2: // AUDIO
++            visit(&Config::MasterVolume, true);
++            visit(&Config::MusicVolume, true);
++            visit(&Config::EffectsVolume, true);
++#if !defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++            visit(&Config::ChannelConfiguration, !OptionsMenu::s_isPause, cmnReason);
++            visit(&Config::MusicAttenuation, AudioPatches::CanAttenuate(), &Localise("Options_Desc_OSNotSupported"));
++            visit(&Config::BattleTheme, true);
++#endif
++            break;
++
++        case 3: // VIDEO
++        {
++#if !defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++            visit(&Config::WindowSize,
++                !Config::Fullscreen, &Localise("Options_Desc_NotAvailableFullscreen"),
++                0, 0, (int32_t)GameWindow::GetDisplayModes().size() - 1, false);
++
++            auto displayCount = GameWindow::GetDisplayCount();
++            auto canChangeMonitor = Config::Fullscreen && displayCount > 1;
++            auto monitorReason = &Localise("Options_Desc_NotAvailableWindowed");
++
++            if (Config::Fullscreen && displayCount <= 1)
++                monitorReason = &Localise("Options_Desc_NotAvailableHardware");
++
++            visit(&Config::Monitor, canChangeMonitor, monitorReason, 0, 0, displayCount - 1, false);
++#endif
++
++            visit(&Config::AspectRatio, true);
++            visit(&Config::ResolutionScale, true, nullptr, 0.25f, 1.0f, 2.0f);
++#if !defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++            visit(&Config::Fullscreen, true);
++#endif
++            visit(&Config::VSync, true);
++            visit(&Config::FPS, true, nullptr, FPS_MIN, 120, FPS_MAX);
++            visit(&Config::Brightness, true);
++            visit(&Config::AntiAliasing, Config::AntiAliasing.InaccessibleValues.size() != 3, &Localise("Options_Desc_NotAvailableHardware"));
++            visit(&Config::TransparencyAntiAliasing, Config::AntiAliasing != EAntiAliasing::None, &Localise("Options_Desc_NotAvailableMSAA"));
++            visit(&Config::ShadowResolution, true);
++            visit(&Config::GITextureFiltering, true);
++            visit(&Config::MotionBlur, true);
++#if !defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++            visit(&Config::XboxColorCorrection, true);
++            visit(&Config::CutsceneAspectRatio, true);
++            visit(&Config::UIAlignmentMode, true);
++#endif
++
++            break;
++        }
++    }
++}
++
+ static void DrawConfigOptions()
+ {
+     auto drawList = ImGui::GetBackgroundDrawList();
+     auto clipRectMin = drawList->GetClipRectMin();
+     auto clipRectMax = drawList->GetClipRectMax();
+ 
+-    drawList->PushClipRect({ clipRectMin.x, clipRectMin.y }, { clipRectMax.x, clipRectMax.y - Scale(5.0f) });
++    drawList->PushClipRect({ clipRectMin.x, clipRectMin.y }, { clipRectMax.x, clipRectMax.y - Scale(OPTION_CLIP_PADDING) });
+ 
+     g_selectedItem = nullptr;
+ 
+     float gridSize = Scale(GRID_SIZE);
+-    float optionHeightWithPadding = gridSize * 6.0f;
++    float optionHeightWithPadding = gridSize * OPTION_ROW_GRIDS;
+     float yOffset = -g_firstVisibleRowIndex * optionHeightWithPadding;
+ 
+     int32_t rowCount = 0;
+ 
+-    bool isStage = OptionsMenu::s_pauseMenuType == SWA::eMenuType_Stage || OptionsMenu::s_pauseMenuType == SWA::eMenuType_Hub;
+-    auto cmnReason = &Localise("Options_Desc_NotAvailable");
+-
+-    // TODO: Don't use raw numbers here!
+-    switch (g_categoryIndex)
+-    {
+-        case 0: // SYSTEM
+-            DrawConfigOption(rowCount++, yOffset, &Config::Language, !OptionsMenu::s_isPause, cmnReason);
+-            DrawConfigOption(rowCount++, yOffset, &Config::VoiceLanguage, OptionsMenu::s_pauseMenuType == SWA::eMenuType_WorldMap, cmnReason);
+-            DrawConfigOption(rowCount++, yOffset, &Config::Subtitles, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::Hints, !isStage, cmnReason);
+-            DrawConfigOption(rowCount++, yOffset, &Config::ControlTutorial, !isStage, cmnReason);
+-            DrawConfigOption(rowCount++, yOffset, &Config::AchievementNotifications, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::TimeOfDayTransition, !Config::UseArrowsForTimeOfDayTransition);
+-            break;
+-
+-        case 1: // INPUT
+-            DrawConfigOption(rowCount++, yOffset, &Config::HorizontalCamera, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::VerticalCamera, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::Vibration, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::AllowBackgroundInput, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::ControllerIcons, true);
+-            break;
+-
+-        case 2: // AUDIO
+-            DrawConfigOption(rowCount++, yOffset, &Config::MasterVolume, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::MusicVolume, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::EffectsVolume, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::ChannelConfiguration, !OptionsMenu::s_isPause, cmnReason);
+-            DrawConfigOption(rowCount++, yOffset, &Config::MusicAttenuation, AudioPatches::CanAttenuate(), &Localise("Options_Desc_OSNotSupported"));
+-            DrawConfigOption(rowCount++, yOffset, &Config::BattleTheme, true);
+-            break;
+-
+-        case 3: // VIDEO
+-        {
+-            DrawConfigOption(rowCount++, yOffset, &Config::WindowSize,
+-                !Config::Fullscreen, &Localise("Options_Desc_NotAvailableFullscreen"),
+-                0, 0, (int32_t)GameWindow::GetDisplayModes().size() - 1, false);
+-
+-            auto displayCount = GameWindow::GetDisplayCount();
+-            auto canChangeMonitor = Config::Fullscreen && displayCount > 1;
+-            auto monitorReason = &Localise("Options_Desc_NotAvailableWindowed");
+-
+-            if (Config::Fullscreen && displayCount <= 1)
+-                monitorReason = &Localise("Options_Desc_NotAvailableHardware");
+-
+-            DrawConfigOption(rowCount++, yOffset, &Config::Monitor, canChangeMonitor, monitorReason, 0, 0, displayCount - 1, false);
+-
+-            DrawConfigOption(rowCount++, yOffset, &Config::AspectRatio, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::ResolutionScale, true, nullptr, 0.25f, 1.0f, 2.0f);
+-            DrawConfigOption(rowCount++, yOffset, &Config::Fullscreen, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::VSync, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::FPS, true, nullptr, FPS_MIN, 120, FPS_MAX);
+-            DrawConfigOption(rowCount++, yOffset, &Config::Brightness, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::AntiAliasing, Config::AntiAliasing.InaccessibleValues.size() != 3, &Localise("Options_Desc_NotAvailableHardware"));
+-            DrawConfigOption(rowCount++, yOffset, &Config::TransparencyAntiAliasing, Config::AntiAliasing != EAntiAliasing::None, &Localise("Options_Desc_NotAvailableMSAA"));
+-            DrawConfigOption(rowCount++, yOffset, &Config::ShadowResolution, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::GITextureFiltering, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::MotionBlur, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::XboxColorCorrection, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::CutsceneAspectRatio, true);
+-            DrawConfigOption(rowCount++, yOffset, &Config::UIAlignmentMode, true);
+-
+-            break;
+-        }
+-    }
++    VisitConfigOptions([&](auto* config, auto... args)
++    {
++        DrawConfigOption(rowCount++, yOffset, config, args...);
++    });
+ 
+     auto inputState = SWA::CInputState::GetInstance();
+ 
+@@ -1363,7 +1389,11 @@
+     g_upWasHeld = upIsHeld;
+     g_downWasHeld = downIsHeld;
+ 
+-    int32_t visibleRowCount = int32_t(floor((clipRectMax.y - clipRectMin.y) / optionHeightWithPadding));
++    float viewportHeight = clipRectMax.y - clipRectMin.y;
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    viewportHeight -= Scale(OPTION_CLIP_PADDING);
++#endif
++    int32_t visibleRowCount = std::max(1, int32_t(floor(viewportHeight / optionHeightWithPadding)));
+ 
+     bool disableMoveAnimation = false;
+ 
+@@ -1418,10 +1448,22 @@
+ {
+     auto drawList = ImGui::GetBackgroundDrawList();
+ 
++    double categoryMotion = g_isStage ? 1.0 : ComputeMotion(g_appearTime, CONTAINER_CATEGORY_TIME, CONTAINER_CATEGORY_DURATION);
++    if (categoryMotion > 0.0)
++        UpdateCategory();
++
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    int32_t rowCount = 0;
++    VisitConfigOptions([&](auto...) { ++rowCount; });
++    // Container insets and the tab strip use eleven grid units altogether.
++    const float listHeight = Scale(GRID_SIZE * (12.0f + rowCount * OPTION_ROW_GRIDS) + OPTION_CLIP_PADDING);
++    settingsMax.y = std::min(settingsMax.y, settingsMin.y + listHeight);
++#endif
++
+     SetProceduralOrigin(settingsMin);
+     DrawContainer(settingsMin, settingsMax, true);
+ 
+-    if (DrawCategories())
++    if (DrawCategories(categoryMotion))
+     {
+         DrawConfigOptions();
+ 
+diff --git a/UnleashedRecomp/user/config.cpp b/UnleashedRecomp/user/config.cpp
+--- a/UnleashedRecomp/user/config.cpp
++++ b/UnleashedRecomp/user/config.cpp
+@@ -829,6 +829,16 @@
+     {
+         LOGFN_ERROR("Failed to parse configuration: {}", err.what());
+     }
++
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++    // Apply Arcade's fixed settings when upgrading an existing profile.
++    ControllerIcons = EControllerIcons::PlayStation;
++    Subtitles = false;
++    ChannelConfiguration = EChannelConfiguration::Surround;
++    UIAlignmentMode = EUIAlignmentMode::Edge;
++    CutsceneAspectRatio = ECutsceneAspectRatio::Original;
++    HomingAttackOnJump = true;
++#endif
+ }
+ 
+ void Config::Save()
+diff --git a/UnleashedRecomp/user/config_def.h b/UnleashedRecomp/user/config_def.h
+--- a/UnleashedRecomp/user/config_def.h
++++ b/UnleashedRecomp/user/config_def.h
+@@ -3,7 +3,11 @@
+ 
+ CONFIG_DEFINE_ENUM_LOCALISED("System", ELanguage, Language, ELanguage::English);
+ CONFIG_DEFINE_ENUM_LOCALISED("System", EVoiceLanguage, VoiceLanguage, EVoiceLanguage::English);
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++CONFIG_DEFINE_LOCALISED("System", bool, Subtitles, false);
++#else
+ CONFIG_DEFINE_LOCALISED("System", bool, Subtitles, true);
++#endif
+ CONFIG_DEFINE_LOCALISED("System", bool, Hints, true);
+ CONFIG_DEFINE_LOCALISED("System", bool, ControlTutorial, true);
+ CONFIG_DEFINE_LOCALISED("System", bool, AchievementNotifications, true);
+@@ -14,7 +18,11 @@
+ CONFIG_DEFINE_ENUM_LOCALISED("Input", ECameraRotationMode, VerticalCamera, ECameraRotationMode::Normal);
+ CONFIG_DEFINE_LOCALISED("Input", bool, Vibration, true);
+ CONFIG_DEFINE_LOCALISED("Input", bool, AllowBackgroundInput, false);
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++CONFIG_DEFINE_ENUM_LOCALISED("Input", EControllerIcons, ControllerIcons, EControllerIcons::PlayStation);
++#else
+ CONFIG_DEFINE_ENUM_LOCALISED("Input", EControllerIcons, ControllerIcons, EControllerIcons::Auto);
++#endif
+ 
+ CONFIG_DEFINE_ENUM("Bindings", SDL_Scancode, Key_A, SDL_SCANCODE_S);
+ CONFIG_DEFINE_ENUM("Bindings", SDL_Scancode, Key_B, SDL_SCANCODE_D);
+@@ -42,7 +50,11 @@
+ CONFIG_DEFINE_LOCALISED("Audio", float, MasterVolume, 1.0f);
+ CONFIG_DEFINE_LOCALISED("Audio", float, MusicVolume, 1.0f);
+ CONFIG_DEFINE_LOCALISED("Audio", float, EffectsVolume, 1.0f);
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++CONFIG_DEFINE_ENUM_LOCALISED("Audio", EChannelConfiguration, ChannelConfiguration, EChannelConfiguration::Surround);
++#else
+ CONFIG_DEFINE_ENUM_LOCALISED("Audio", EChannelConfiguration, ChannelConfiguration, EChannelConfiguration::Stereo);
++#endif
+ CONFIG_DEFINE_LOCALISED("Audio", bool, MusicAttenuation, false);
+ CONFIG_DEFINE_LOCALISED("Audio", bool, BattleTheme, true);
+ 
+@@ -88,7 +100,11 @@
+ CONFIG_DEFINE_HIDDEN("Codes", bool, EnableStageCollisionDebugView, false);
+ CONFIG_DEFINE_HIDDEN("Codes", bool, FixEggmanlandUsingEventGalleryTransition, false);
+ CONFIG_DEFINE_HIDDEN("Codes", bool, FixUnleashOutOfControlDrain, false);
++#if defined(UNLEASHED_RECOMP_DAY_STAGE_ARCADE)
++CONFIG_DEFINE_HIDDEN("Codes", bool, HomingAttackOnJump, true);
++#else
+ CONFIG_DEFINE_HIDDEN("Codes", bool, HomingAttackOnJump, false);
++#endif
+ CONFIG_DEFINE_HIDDEN("Codes", bool, HUDToggleKey, false);
+ CONFIG_DEFINE_HIDDEN("Codes", bool, SaveScoreAtCheckpoints, false);
+ CONFIG_DEFINE_HIDDEN("Codes", bool, SkipIntroLogos, false);
+diff --git a/UnleashedRecomp/user/paths.cpp b/UnleashedRecomp/user/paths.cpp
+--- a/UnleashedRecomp/user/paths.cpp
++++ b/UnleashedRecomp/user/paths.cpp
+@@ -1,5 +1,6 @@
+ #include "paths.h"
+ #include <os/process.h>
++#include <vector>
+ #ifdef TARGET_OS_IPHONE
+ #include "../apple_utils.h"
+ #endif
+@@ -61,3 +62,62 @@
+ {
+     return g_userPath;
+ }
++
++std::filesystem::path GetGamePath()
++{
++#if defined(__APPLE__)
++#if TARGET_OS_IPHONE
++    const std::filesystem::path bundledGamePath = apple::GetBundleResourceDirectory() / "GameData";
++    if (std::filesystem::exists(bundledGamePath / "game" / "default.xex") &&
++        std::filesystem::exists(bundledGamePath / "update" / "default.xexp") &&
++        std::filesystem::exists(bundledGamePath / "patched" / "default.xex"))
++    {
++        return bundledGamePath;
++    }
++#endif
++
++    // Apple app bundles are read-only. Non-bundled installs remain in the
++    // user directory, preserving the existing Finder/Files import workflow.
++    return GetUserPath();
++#else
++    return GAME_INSTALL_DIRECTORY;
++#endif
++}
++
++bool SeedBundledSaveData()
++{
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++    const std::filesystem::path bundledSavePath = GetGamePath() / "save";
++    if (!std::filesystem::exists(bundledSavePath) || bundledSavePath == (GetUserPath() / "save"))
++        return true;
++
++    const std::filesystem::path userSavePath = GetUserPath() / "save";
++    std::error_code ec;
++    std::filesystem::create_directories(userSavePath, ec);
++    if (ec)
++        return false;
++
++    for (std::filesystem::recursive_directory_iterator it(bundledSavePath, ec), end; it != end && !ec; it.increment(ec))
++    {
++        const std::filesystem::path relativePath = std::filesystem::relative(it->path(), bundledSavePath, ec);
++        if (ec)
++            break;
++
++        const std::filesystem::path destinationPath = userSavePath / relativePath;
++        if (it->is_directory(ec))
++        {
++            std::filesystem::create_directories(destinationPath, ec);
++        }
++        else if (it->is_regular_file(ec) && !std::filesystem::exists(destinationPath))
++        {
++            std::filesystem::create_directories(destinationPath.parent_path(), ec);
++            if (!ec)
++                std::filesystem::copy_file(it->path(), destinationPath, std::filesystem::copy_options::none, ec);
++        }
++    }
++
++    return !ec;
++#else
++    return true;
++#endif
++}
+diff --git a/UnleashedRecomp/user/paths.h b/UnleashedRecomp/user/paths.h
+--- a/UnleashedRecomp/user/paths.h
++++ b/UnleashedRecomp/user/paths.h
+@@ -13,18 +13,8 @@
+ bool CheckPortable();
+ std::filesystem::path BuildUserPath();
+ const std::filesystem::path& GetUserPath();
+-
+-inline std::filesystem::path GetGamePath()
+-{
+-#ifdef __APPLE__
+-    // On macOS, there is the expectation that the app may be installed to
+-    // /Applications/, and the bundle should not be modified. Thus we need
+-    // to install game files to the user directory instead of next to the app.
+-    return GetUserPath();
+-#else
+-    return GAME_INSTALL_DIRECTORY;
+-#endif
+-}
++std::filesystem::path GetGamePath();
++bool SeedBundledSaveData();
+ 
+ inline std::filesystem::path GetSavePath(bool checkForMods)
+ {
+diff --git a/UnleashedRecompLib/CMakeLists.txt b/UnleashedRecompLib/CMakeLists.txt
+--- a/UnleashedRecompLib/CMakeLists.txt
++++ b/UnleashedRecompLib/CMakeLists.txt
+@@ -1,3 +1,4 @@
++find_package(Python3 REQUIRED COMPONENTS Interpreter)
+ project("UnleashedRecompLib")
+ 
+ add_compile_options(
+@@ -32,10 +33,14 @@
+         ${UNLEASHED_RECOMP_PPC_RECOMPILED_SOURCES}
+         COMMAND
+         $<TARGET_FILE:XenonRecomp>
++        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/skipair.py" "${CMAKE_CURRENT_SOURCE_DIR}/ppc"
++        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/route.py" "${CMAKE_CURRENT_SOURCE_DIR}/ppc"
+         DEPENDS
+         "${CMAKE_CURRENT_SOURCE_DIR}/private/default.xex"
+         "${CMAKE_CURRENT_SOURCE_DIR}/private/default.xexp"
+         "${CMAKE_CURRENT_SOURCE_DIR}/config/SWA.toml"
++        "${CMAKE_CURRENT_SOURCE_DIR}/skipair.py"
++        "${CMAKE_CURRENT_SOURCE_DIR}/route.py"
+         USES_TERMINAL
+     )
+ 
+@@ -103,6 +108,8 @@
+ 
+         COMMAND
+         "${HOST_XENONRECOMP_BIN}" "${CMAKE_CURRENT_SOURCE_DIR}/config/SWA.toml" "${UNLEASHED_RECOMP_TOOLS_ROOT}/XenonRecomp/XenonUtils/ppc_context.h"
++        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/skipair.py" "${CMAKE_CURRENT_SOURCE_DIR}/ppc"
++        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/route.py" "${CMAKE_CURRENT_SOURCE_DIR}/ppc"
+ 
+         WORKING_DIRECTORY
+         "${CMAKE_CURRENT_SOURCE_DIR}"
+@@ -111,6 +118,8 @@
+         "${CMAKE_CURRENT_SOURCE_DIR}/private/default.xex"
+         "${CMAKE_CURRENT_SOURCE_DIR}/private/default.xexp"
+         "${CMAKE_CURRENT_SOURCE_DIR}/config/SWA.toml"
++        "${CMAKE_CURRENT_SOURCE_DIR}/skipair.py"
++        "${CMAKE_CURRENT_SOURCE_DIR}/route.py"
+ 
+         COMMENT "Building host XenonRecomp and generating patched XEX + sources"
+         USES_TERMINAL
+@@ -148,6 +157,7 @@
+         COMMAND
+         ${CMAKE_COMMAND} -S "${CMAKE_SOURCE_DIR}/tools/XenosRecomp" -B "${HOST_XENOSRECOMP_BUILD_DIR}"
+         -G "${CMAKE_GENERATOR}"
++        -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+         -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
+         -DCMAKE_INSTALL_PREFIX=${CMAKE_BINARY_DIR}/host-tools/install
+         -DUNLEASHED_RECOMP=ON
+diff --git a/UnleashedRecompLib/config/SWA.toml b/UnleashedRecompLib/config/SWA.toml
+--- a/UnleashedRecompLib/config/SWA.toml
++++ b/UnleashedRecompLib/config/SWA.toml
+@@ -1153,3 +1153,34 @@
+ name = "CEvilSonicContext_CStateWall_LeaveRotationMidAsmHook"
+ address = 0x82406774
+ registers = ["f1"]
++
++# Day Stage Arcade: force both retail life setters down their store-99 path.
++# After rank Next, use the native EXP-exit completion message directly.
++[[midasm_hook]]
++name = "ArcadeFinishRankMidAsmHook"
++address = 0x824A0C8C
++registers = ["r31"]
++jump_address_on_true = 0x824A0D40
++
++[[midasm_hook]]
++name = "ArcadeSkipRankPauseMidAsmHook"
++address = 0x824A0D48
++jump_address_on_true = 0x824A0D50
++
++# Keep the existing infinite-life setter behavior.
++[[midasm_hook]]
++name = "ArcadeForceLivesMidAsmHook"
++address = 0x8251A740
++registers = ["r11"]
++
++[[midasm_hook]]
++name = "ArcadeForceLivesMidAsmHook"
++address = 0x8251A768
++registers = ["r11"]
++
++# Hide the day-stage HUD's lives and EXP nodes after player-count assignment.
++[[midasm_hook]]
++name = "ArcadeHideLivesMidAsmHook"
++address = 0x824D8468
++registers = ["r31"]
++after_instruction = true
+diff --git a/thirdparty/CMakeLists.txt b/thirdparty/CMakeLists.txt
+--- a/thirdparty/CMakeLists.txt
++++ b/thirdparty/CMakeLists.txt
+@@ -24,7 +24,21 @@
+ endif()
+ 
+ add_subdirectory("${UNLEASHED_RECOMP_THIRDPARTY_ROOT}/msdf-atlas-gen")
+-add_subdirectory("${UNLEASHED_RECOMP_THIRDPARTY_ROOT}/nativefiledialog-extended")
++if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
++    # nativefiledialog-extended treats every Apple target as macOS and links
++    # AppKit, which is unavailable in the iPhoneOS SDK. The installer picker is
++    # not used by a bundled-data iOS build, so provide a small API-compatible
++    # stub instead.
++    add_library(nfd STATIC
++        "${CMAKE_SOURCE_DIR}/UnleashedRecomp/platform/ios/nfd_stub.cpp"
++    )
++    target_include_directories(nfd PUBLIC
++        "${UNLEASHED_RECOMP_THIRDPARTY_ROOT}/nativefiledialog-extended/src/include"
++    )
++    add_library(nfd::nfd ALIAS nfd)
++else()
++    add_subdirectory("${UNLEASHED_RECOMP_THIRDPARTY_ROOT}/nativefiledialog-extended")
++endif()
+ add_subdirectory("${UNLEASHED_RECOMP_THIRDPARTY_ROOT}/o1heap")
+ add_subdirectory("${UNLEASHED_RECOMP_THIRDPARTY_ROOT}/SDL")
+ add_subdirectory("${UNLEASHED_RECOMP_THIRDPARTY_ROOT}/SDL_mixer")

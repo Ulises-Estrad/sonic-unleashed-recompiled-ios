@@ -1,0 +1,742 @@
+diff --git a/plume_metal.cpp b/plume_metal.cpp
+--- a/plume_metal.cpp
++++ b/plume_metal.cpp
+@@ -15,9 +15,18 @@
+ #include <CoreFoundation/CoreFoundation.h>
+ 
+ #include <algorithm>
++#include <chrono>
++#include <cstdio>
++#include <deque>
++#include <filesystem>
+ #include <mutex>
++#include <shared_mutex>
++#include <sys/sysctl.h>
++#include <utility>
+ 
+ #include "plume_metal.h"
++#include "plume_performance.h"
++#include "plume_pipeline_cache_policy.h"
+ 
+ extern "C" {
+     void *objc_autoreleasePoolPush(void);
+@@ -25,6 +34,333 @@
+ }
+ 
+ namespace plume {
++    struct MetalAutoreleasePool {
++        void* pool;
++        MetalAutoreleasePool() : pool(objc_autoreleasePoolPush()) { }
++        ~MetalAutoreleasePool() { objc_autoreleasePoolPop(pool); }
++    };
++
++    // One device owns one archive. Gameplay only reads it; descriptor harvesting
++    // and serialization are restricted to the host's explicit loading checkpoint.
++    // A cache error must never remove a draw or replace a pipeline's descriptor.
++    struct MetalPipelineArchive {
++        using Clock = std::chrono::steady_clock;
++        struct PendingDescriptor {
++            MTL::RenderPipelineDescriptor* render = nullptr;
++            MTL::ComputePipelineDescriptor* compute = nullptr;
++            PendingDescriptor(MTL::RenderPipelineDescriptor* value) : render(value) { }
++            PendingDescriptor(MTL::ComputePipelineDescriptor* value) : compute(value) { }
++            PendingDescriptor(const PendingDescriptor&) = delete;
++            PendingDescriptor& operator=(const PendingDescriptor&) = delete;
++            PendingDescriptor(PendingDescriptor&& other) noexcept
++                : render(std::exchange(other.render, nullptr)), compute(std::exchange(other.compute, nullptr)) { }
++            ~PendingDescriptor() {
++                if (render) render->release();
++                if (compute) compute->release();
++            }
++        };
++
++        MTL::Device* device; // Owner MetalDevice outlives this manager.
++        MTL::BinaryArchive* archive = nullptr;
++        mutable std::shared_mutex archiveMutex;
++        std::mutex pendingMutex;
++        std::deque<PendingDescriptor> pending;
++        std::filesystem::path file;
++        std::string key = "none";
++        bool dirty = false; // Exclusive archive lock only.
++        std::atomic<bool> enabled{false};
++        std::atomic<bool> collecting{false};
++        std::atomic<const char*> status{"unconfigured"};
++        std::atomic<uint64_t> loads{0}, loadErrors{0}, hits{0}, missesOrErrors{0};
++        std::atomic<uint64_t> fallbackCompiles{0}, fallbackFailures{0}, queued{0}, dropped{0}, pendingCount{0};
++        std::atomic<uint64_t> harvested{0}, harvestErrors{0}, saves{0}, saveErrors{0}, archiveBytes{0};
++        std::atomic<uint64_t> lookupNs{0}, fallbackNs{0}, harvestNs{0}, serializeNs{0}, checkpoints{0};
++        std::atomic<uint64_t> harvestInFlight{0}, harvestBudgetYields{0};
++
++        static uint64_t elapsed(Clock::time_point start) {
++            return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count());
++        }
++        static void increment(std::atomic<uint64_t>& value, uint64_t count = 1) {
++            value.fetch_add(count, std::memory_order_relaxed);
++        }
++        static std::string systemString(const char* name) {
++            char value[256]{};
++            size_t size = sizeof(value);
++            if (sysctlbyname(name, value, &size, nullptr, 0) != 0 || size == 0 || size > sizeof(value)) return {};
++            value[sizeof(value) - 1] = '\0';
++            return value;
++        }
++        static NS::URL* url(const std::filesystem::path& path) {
++            return NS::URL::fileURLWithPath(NS::String::string(path.c_str(), NS::UTF8StringEncoding));
++        }
++        void log(const char* event, const NS::Error* error = nullptr) const {
++            // Never print sandbox paths or personalized filesystem locations.
++            fprintf(stderr, "IOS-SHADER-ARCHIVE v1 event=%s key=%s error_code=%lld\n",
++                event, key.c_str(), error ? static_cast<long long>(error->code()) : 0ll);
++        }
++
++        MetalPipelineArchive(MTL::Device* value, const std::string& directory, const std::string& nameSpace) : device(value) {
++            MetalAutoreleasePool releasePool;
++#if !PLUME_IOS
++            status = "unsupported_platform";
++            return;
++#endif
++            const auto os = NS::ProcessInfo::processInfo()->operatingSystemVersion();
++            if (!pipeline_cache::SupportsSpecializedArchive(os.majorVersion)) {
++                status = "unsupported_os";
++                return;
++            }
++            const std::string osBuild = systemString("kern.osversion");
++            const std::string machine = systemString("hw.machine");
++            if (directory.empty() || !pipeline_cache::ValidNamespace(nameSpace) || osBuild.empty() || machine.empty()) {
++                status = "invalid_identity";
++                return;
++            }
++            const std::filesystem::path root(directory);
++            if (!root.is_absolute()) {
++                status = "invalid_directory";
++                return;
++            }
++            std::error_code ec;
++            std::filesystem::create_directories(root, ec);
++            if (ec) {
++                status = "directory_unavailable";
++                return;
++            }
++            key = pipeline_cache::CacheKey(nameSpace, device->name()->utf8String(), machine, osBuild);
++            file = root / ("metal3-" + key + ".metallib");
++            auto* descriptor = MTL::BinaryArchiveDescriptor::alloc()->init();
++            NS::Error* error = nullptr;
++            const bool exists = std::filesystem::exists(file, ec);
++            if (exists && !ec) {
++                const auto bytes = std::filesystem::file_size(file, ec);
++                if (!ec && pipeline_cache::ValidArchiveSize(bytes)) {
++                    descriptor->setUrl(url(file));
++                    archive = device->newBinaryArchive(descriptor, &error);
++                    if (archive != nullptr) {
++                        increment(loads);
++                        archiveBytes = bytes;
++                        status = "loaded";
++                    }
++                }
++                if (archive == nullptr) {
++                    increment(loadErrors);
++                    log("load_rejected_fallback", error);
++                }
++            } else if (ec) {
++                increment(loadErrors);
++                log("load_io_fallback");
++            }
++            if (archive == nullptr) {
++                descriptor->setUrl(nullptr);
++                error = nullptr;
++                archive = device->newBinaryArchive(descriptor, &error);
++                status = archive ? "cold" : "archive_unavailable";
++                if (!archive) log("create_failed_fallback", error);
++            }
++            descriptor->release();
++            enabled.store(archive != nullptr, std::memory_order_release);
++            collecting.store(archive != nullptr, std::memory_order_release);
++            log(archive ? "configured" : "disabled");
++        }
++
++        ~MetalPipelineArchive() {
++            // The host destroys the device after its compilation users are done.
++            // No shutdown serialization: iOS can terminate without this callback.
++            pending.clear();
++            if (archive) archive->release();
++        }
++
++        template<class Descriptor>
++        void enqueue(Descriptor* descriptor) {
++            if (!collecting.load(std::memory_order_acquire)) return;
++            // Copy keeps specialized functions alive. No attached archive is
++            // retained by this descriptor, so there is no ownership cycle.
++            auto* retained = descriptor->copy();
++            if (!retained) { increment(dropped); return; }
++            retained->setBinaryArchives(nullptr);
++            std::lock_guard lock(pendingMutex);
++            if (!collecting.load(std::memory_order_acquire)) {
++                retained->release();
++                increment(dropped);
++                return;
++            }
++            if (pending.size() >= pipeline_cache::MaxPendingDescriptors) {
++                // Prefer recent stage-specific pipelines over an older startup
++                // backlog. Eviction only loses future cache benefit, not draws.
++                pending.pop_front();
++                increment(dropped);
++            }
++            pending.emplace_back(retained);
++            increment(queued);
++            pendingCount.store(pending.size(), std::memory_order_relaxed);
++        }
++
++        MTL::RenderPipelineState* create(MTL::RenderPipelineDescriptor* descriptor, NS::Error** error) {
++            {
++                std::shared_lock lock(archiveMutex);
++                if (archive) {
++                    descriptor->setBinaryArchives(NS::Array::array(archive));
++                    NS::Error* lookupError = nullptr;
++                    const auto start = Clock::now();
++                    auto* state = device->newRenderPipelineState(descriptor, MTL::PipelineOptionFailOnBinaryArchiveMiss, nullptr, &lookupError);
++                    increment(lookupNs, elapsed(start));
++                    descriptor->setBinaryArchives(nullptr);
++                    if (state) {
++                        increment(hits);
++                        if (error) *error = nullptr;
++                        return state;
++                    }
++                    // A strict failure may be a genuine miss or invalid cache;
++                    // never claim a hit from a normal compiler fallback.
++                    increment(missesOrErrors);
++                }
++            }
++            const auto start = Clock::now();
++            if (error) *error = nullptr;
++            auto* state = device->newRenderPipelineState(descriptor, error);
++            increment(fallbackCompiles);
++            increment(fallbackNs, elapsed(start));
++            if (state) enqueue(descriptor); else increment(fallbackFailures);
++            return state;
++        }
++
++        MTL::ComputePipelineState* create(MTL::ComputePipelineDescriptor* descriptor, NS::Error** error) {
++            {
++                std::shared_lock lock(archiveMutex);
++                if (archive) {
++                    descriptor->setBinaryArchives(NS::Array::array(archive));
++                    NS::Error* lookupError = nullptr;
++                    const auto start = Clock::now();
++                    auto* state = device->newComputePipelineState(descriptor, MTL::PipelineOptionFailOnBinaryArchiveMiss, nullptr, &lookupError);
++                    increment(lookupNs, elapsed(start));
++                    descriptor->setBinaryArchives(nullptr);
++                    if (state) {
++                        increment(hits);
++                        if (error) *error = nullptr;
++                        return state;
++                    }
++                    increment(missesOrErrors);
++                }
++            }
++            const auto start = Clock::now();
++            if (error) *error = nullptr;
++            auto* state = device->newComputePipelineState(descriptor, MTL::PipelineOptionNone, nullptr, error);
++            increment(fallbackCompiles);
++            increment(fallbackNs, elapsed(start));
++            if (state) enqueue(descriptor); else increment(fallbackFailures);
++            return state;
++        }
++
++        void checkpoint() {
++            MetalAutoreleasePool releasePool;
++            // Mutating or serializing an archive cannot overlap lookup on that
++            // archive. This is not resourcesMutex and fallback compiles remain
++            // parallel, with their descriptors queued for the next checkpoint.
++            std::unique_lock lock(archiveMutex);
++            if (!archive || !collecting.load(std::memory_order_acquire)) return;
++            std::deque<PendingDescriptor> batch;
++            {
++                std::lock_guard queueLock(pendingMutex);
++                pending.swap(batch);
++                pendingCount = 0;
++            }
++            increment(checkpoints);
++            if (!batch.empty()) log("checkpoint_harvest_begin");
++            const auto harvestStart = Clock::now();
++            harvestInFlight.store(batch.size(), std::memory_order_relaxed);
++            while (!batch.empty()) {
++                // A native Metal call cannot be interrupted; the budget is
++                // checked between calls and leftovers remain queued truthfully.
++                if (elapsed(harvestStart) >= pipeline_cache::HarvestBudgetNanoseconds) {
++                    increment(harvestBudgetYields);
++                    break;
++                }
++                // Latest stage variants take priority over startup backlog.
++                auto& descriptor = batch.back();
++                NS::Error* error = nullptr;
++                const bool success = descriptor.render
++                    ? archive->addRenderPipelineFunctions(descriptor.render, &error)
++                    : archive->addComputePipelineFunctions(descriptor.compute, &error);
++                if (success) { increment(harvested); dirty = true; }
++                else {
++                    increment(harvestErrors);
++                    if (harvestErrors.load(std::memory_order_relaxed) <= 4) log("harvest_failed_fallback", error);
++                }
++                batch.pop_back();
++                harvestInFlight.store(batch.size(), std::memory_order_relaxed);
++            }
++            increment(harvestNs, elapsed(harvestStart));
++            if (!batch.empty()) {
++                std::lock_guard queueLock(pendingMutex);
++                // batch is the older remainder; pending holds newer arrivals.
++                while (!pending.empty()) {
++                    batch.emplace_back(std::move(pending.front()));
++                    pending.pop_front();
++                    if (batch.size() > pipeline_cache::MaxPendingDescriptors) {
++                        batch.pop_front();
++                        increment(dropped);
++                    }
++                }
++                pending.swap(batch);
++                pendingCount.store(pending.size(), std::memory_order_relaxed);
++            }
++            harvestInFlight = 0;
++            if (!dirty) return;
++
++            // Same-directory unique temporary + POSIX rename preserves the old
++            // mapped archive until a complete new file is ready. No frame IO.
++            const auto temporary = std::filesystem::path(file.string() + "." +
++                std::to_string(NS::ProcessInfo::processInfo()->processIdentifier()) + "." +
++                std::to_string(Clock::now().time_since_epoch().count()) + ".tmp");
++            NS::Error* error = nullptr;
++            const auto serializeStart = Clock::now();
++            bool success = archive->serializeToURL(url(temporary), &error);
++            increment(serializeNs, elapsed(serializeStart));
++            std::error_code ec;
++            const uint64_t bytes = success ? std::filesystem::file_size(temporary, ec) : 0;
++            success = success && !ec && pipeline_cache::ValidArchiveSize(bytes);
++            if (success) success = std::rename(temporary.c_str(), file.c_str()) == 0;
++            if (success) {
++                increment(saves);
++                archiveBytes = bytes;
++                dirty = false;
++                status = "saved";
++                log("checkpoint_saved");
++            } else {
++                increment(saveErrors);
++                status = "save_failed_read_only";
++                log("checkpoint_save_failed", error);
++                // Do not keep growing a dirty archive after full disk, oversize,
++                // or an unwritable directory. Cached lookups and normal shader
++                // compilation remain usable; persistence retries on next launch.
++                collecting.store(false, std::memory_order_release);
++                {
++                    std::lock_guard queueLock(pendingMutex);
++                    increment(dropped, pending.size());
++                    pending.clear();
++                    pendingCount = 0;
++                }
++                // Only this manager's exact temporary file, never game data.
++                std::filesystem::remove(temporary, ec);
++            }
++        }
++
++        std::string snapshot() const {
++            const auto read = [](const std::atomic<uint64_t>& value) { return static_cast<unsigned long long>(value.load(std::memory_order_relaxed)); };
++            char buffer[2048];
++            std::snprintf(buffer, sizeof(buffer),
++                "IOS-SHADER-ARCHIVE v1 enabled=%u collecting=%u status=%s key=%s loads=%llu load_errors=%llu hits=%llu misses_or_errors=%llu fallback_compiles=%llu fallback_failures=%llu queued=%llu pending=%llu dropped=%llu harvested=%llu harvest_errors=%llu saves=%llu save_errors=%llu archive_bytes=%llu checkpoints=%llu lookup_ns=%llu fallback_ns=%llu harvest_ns=%llu serialize_ns=%llu pending_limit=%llu archive_limit=%llu harvest_inflight=%llu harvest_budget_yields=%llu",
++                unsigned(enabled.load(std::memory_order_acquire)), unsigned(collecting.load(std::memory_order_acquire)), status.load(std::memory_order_relaxed), key.c_str(),
++                read(loads), read(loadErrors), read(hits), read(missesOrErrors), read(fallbackCompiles), read(fallbackFailures),
++                read(queued), read(pendingCount), read(dropped), read(harvested), read(harvestErrors), read(saves), read(saveErrors),
++                read(archiveBytes), read(checkpoints), read(lookupNs), read(fallbackNs), read(harvestNs), read(serializeNs),
++                static_cast<unsigned long long>(pipeline_cache::MaxPendingDescriptors), static_cast<unsigned long long>(pipeline_cache::MaxArchiveBytes),
++                read(harvestInFlight), read(harvestBudgetYields));
++            return buffer;
++        }
++    };
++
+     // MARK: - Constants
+ 
+     static constexpr size_t MAX_DRAWABLES = 3;
+@@ -41,6 +377,33 @@
+ 
+     constexpr uint64_t alignUp(uint64_t n, uint64_t alignment = 16) {
+         return (n + alignment - 1) & ~(alignment - 1);
++    }
++
++    // Preserve the descriptor's original defaults exactly. In particular, this
++    // is not one of the depth/stencil-writing clear states used below.
++    static MTL::DepthStencilState* createColorClearDepthState(MTL::Device* device) {
++        const uint64_t creationIndex = performance::enabled
++            ? performance::clearDepthStateCreations.fetch_add(1, std::memory_order_relaxed) : 0;
++        const bool sample = performance::enabled && ((creationIndex & 63) == 0);
++        const auto started = sample ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
++        MTL::DepthStencilDescriptor* descriptor = MTL::DepthStencilDescriptor::alloc()->init();
++        descriptor->setDepthWriteEnabled(false);
++        MTL::DepthStencilState* state = device->newDepthStencilState(descriptor);
++        descriptor->release();
++        if (sample) {
++            const auto elapsed = std::chrono::steady_clock::now() - started;
++            performance::count(performance::clearDepthStateCreateSamples);
++            performance::count(performance::clearDepthStateCreateNanoseconds,
++                static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
++        }
++        return state;
++    }
++
++    static void releaseColorClearDepthStates(const std::vector<MTL::DepthStencilState*>& states) {
++        for (auto* state : states) {
++            state->release();
++            performance::count(performance::clearDepthStateReleases);
++        }
+     }
+ 
+     uint64_t createClearPipelineKey(MTL::RenderPipelineDescriptor *pipelineDesc, bool depthWriteEnabled, bool stencilWriteEnabled) {
+@@ -967,24 +1330,6 @@
+         }
+     }
+ 
+-    // This structure should be used to wrap any public APIs, constructors or
+-    // destructors in an autorelease pool. Autorelease pools should never be
+-    // initialized or released without using this structure. The structure
+-    // should be declared as early as possible into the function. The structure
+-    // can be omitted if the function makes no use of any Metal functions.
+-
+-    struct MetalAutoreleasePool {
+-        void *pool = nullptr;
+-
+-        MetalAutoreleasePool() {
+-            pool = objc_autoreleasePoolPush();
+-        }
+-
+-        ~MetalAutoreleasePool() {
+-            objc_autoreleasePoolPop(pool);
+-        }
+-    };
+-
+     // MARK: - Helper Structures
+ 
+     MetalDescriptorSetLayout::MetalDescriptorSetLayout(MetalDevice *device, const RenderDescriptorSetDesc &desc) {
+@@ -1456,7 +1801,7 @@
+ 
+         // State variables, initialized here to be reused in encoder re-binding
+         NS::Error *error = nullptr;
+-        state.pipelineState = device->mtl->newComputePipelineState(descriptor, MTL::PipelineOptionNone, nullptr, &error);
++        state.pipelineState = device->createCachedComputePipeline(descriptor, &error);
+         state.threadGroupSizeX = desc.threadGroupSizeX;
+         state.threadGroupSizeY = desc.threadGroupSizeY;
+         state.threadGroupSizeZ = desc.threadGroupSizeZ;
+@@ -1604,7 +1949,7 @@
+         state.cullMode = mapCullMode(desc.cullMode);
+         state.depthClipMode = (desc.depthClipEnabled) ? MTL::DepthClipModeClip : MTL::DepthClipModeClamp;
+         state.winding = mapFrontFace(desc.frontFace);
+-        state.renderPipelineState = device->mtl->newRenderPipelineState(descriptor, &error);
++        state.renderPipelineState = device->createCachedRenderPipeline(descriptor, &error);
+         state.primitiveType = mapPrimitiveType(desc.primitiveTopology);
+         state.stencilReference = desc.stencilEnabled ? desc.stencilReference : 0;
+ 
+@@ -1619,6 +1964,14 @@
+ 
+         if (error != nullptr) {
+             fprintf(stderr, "MTLDevice newRenderPipelineState: failed with error %s.\n", error->localizedDescription()->utf8String());
++            fprintf(stderr, "METAL-PIPELINE vertex=%s\n",
++                metalShader->debugName ? metalShader->debugName->utf8String() : "unnamed");
++            for (uint32_t i = 0; i < desc.inputElementsCount; ++i) {
++                const RenderInputElement &element = desc.inputElements[i];
++                fprintf(stderr, "METAL-INPUT location=%u semantic=%s%u format=%u slot=%u offset=%u\n",
++                    element.location, element.semanticName, element.semanticIndex,
++                    unsigned(element.format), element.slotIndex, element.alignedByteOffset);
++            }
+             return;
+         }
+ 
+@@ -1974,6 +2327,8 @@
+             lastPresentedIdCondVar.notify_all();
+         });
+ 
++        performance::count(performance::presentCommandBufferCommits);
++        performance::count(performance::commandBufferCommits);
+         presentBuffer->commit();
+ 
+         return true;
+@@ -2055,6 +2410,8 @@
+         const MetalCommandSemaphore *interfaceSemaphore = static_cast<MetalCommandSemaphore *>(signalSemaphore);
+         acquireBuffer->enqueue();
+         acquireBuffer->encodeSignalEvent(interfaceSemaphore->mtl, interfaceSemaphore->mtlEventValue);
++        performance::count(performance::acquireCommandBufferCommits);
++        performance::count(performance::commandBufferCommits);
+         acquireBuffer->commit();
+ 
+         CA::MetalDrawable *nextDrawable = layer->nextDrawable();
+@@ -2243,6 +2600,9 @@
+     MetalCommandList::~MetalCommandList() {
+         MetalAutoreleasePool releasePool;
+ 
++        // A list that was never committed still owns its temporary states.
++        releaseColorClearDepthStates(transientColorClearDepthStates);
++
+         if (mtl != nullptr) {
+             mtl->release();
+         }
+@@ -2258,6 +2618,7 @@
+ 
+     void MetalCommandList::begin() {
+         assert(mtl == nullptr);
++        assert(transientColorClearDepthStates.empty());
+ 
+         MetalAutoreleasePool releasePool;
+         startedEncoding = false;
+@@ -2293,6 +2654,17 @@
+     }
+ 
+     void MetalCommandList::commit() {
++        if (!transientColorClearDepthStates.empty()) {
++            // Command buffers use unretained references. Keep all temporary
++            // states alive until GPU completion, not merely until encoder end.
++            // This fixes the previous leak in both baseline and optimized modes.
++            std::vector<MTL::DepthStencilState*> completedStates;
++            completedStates.swap(transientColorClearDepthStates);
++            mtl->addCompletedHandler([completedStates](MTL::CommandBuffer*) {
++                releaseColorClearDepthStates(completedStates);
++            });
++        }
++        performance::count(performance::commandBufferCommits);
+         mtl->commit();
+         mtl->release();
+         mtl = nullptr;
+@@ -2782,6 +3154,7 @@
+         // For full framebuffer clears, use the more efficient load action clear
+         MetalAutoreleasePool releasePool;
+         if (clearRectsCount == 0) {
++            performance::count(performance::fullColorClears);
+             pendingClears.initialAction[attachmentIndex] = MTL::LoadActionClear;
+             pendingClears.clearValues[attachmentIndex].color = colorValue;
+             pendingClears.active = true;
+@@ -2789,6 +3162,7 @@
+         }
+ 
+         // For partial clears, do our own quad-based clear
++        performance::count(performance::partialColorClears);
+         checkActiveRenderEncoder();
+ 
+         // Store state cache
+@@ -2808,16 +3182,21 @@
+ 
+         // Set pixel format for depth attachment if we have one, with write disabled
+         if (targetFramebuffer->depthAttachment.format != RenderFormat::UNKNOWN) {
++            performance::count(performance::partialColorClearsWithDepth);
+             pipelineDesc->setDepthAttachmentPixelFormat(targetFramebuffer->depthAttachment.getTexture()->pixelFormat());
+             if (RenderFormatIsStencil(targetFramebuffer->depthAttachment.format)) {
+                 pipelineDesc->setStencilAttachmentPixelFormat(pipelineDesc->depthAttachmentPixelFormat());
+             }
+-            MTL::DepthStencilDescriptor *depthStencilDescriptor = MTL::DepthStencilDescriptor::alloc()->init();
+-            depthStencilDescriptor->setDepthWriteEnabled(false);
+-            const MTL::DepthStencilState *depthStencilState = device->mtl->newDepthStencilState(depthStencilDescriptor);
+-            activeRenderEncoder->setDepthStencilState(depthStencilState);
+-
+-            depthStencilDescriptor->release();
++            if (device->colorClearNoWriteState != nullptr) {
++                performance::count(performance::cachedClearStateUses);
++                activeRenderEncoder->setDepthStencilState(device->colorClearNoWriteState);
++            } else {
++                MTL::DepthStencilState* depthStencilState = createColorClearDepthState(device->mtl);
++                if (depthStencilState != nullptr) {
++                    transientColorClearDepthStates.push_back(depthStencilState);
++                }
++                activeRenderEncoder->setDepthStencilState(depthStencilState);
++            }
+         }
+ 
+         const MTL::RenderPipelineState *pipelineState = device->getOrCreateClearRenderPipelineState(pipelineDesc);
+@@ -2872,6 +3251,7 @@
+         if (clearDepth || clearStencil) {
+             // For full framebuffer clears, use the more efficient load action clear
+             if (clearRectsCount == 0) {
++                performance::count(performance::fullDepthStencilClears);
+                 const size_t depthIndex = targetFramebuffer->colorAttachments.size();
+ 
+                 if (clearDepth) {
+@@ -2889,6 +3269,7 @@
+             }
+ 
+             // For partial clears, do our own quad-based clear
++            performance::count(performance::partialDepthStencilClears);
+             checkActiveRenderEncoder();
+ 
+             // Store state cache
+@@ -3108,6 +3489,7 @@
+         colorAttachment->setStoreAction(MTL::StoreActionMultisampleResolve);
+ 
+         MTL::RenderCommandEncoder *encoder = mtl->renderCommandEncoder(renderPassDescriptor);
++        performance::count(performance::renderEncoderStarts);
+         encoder->setLabel(MTLSTR("Resolve Texture Encoder"));
+         encoder->endEncoding();
+     }
+@@ -3374,6 +3756,7 @@
+             }
+ 
+             activeRenderEncoder = mtl->renderCommandEncoder(renderDescriptor);
++            performance::count(performance::renderEncoderStarts);
+             activeRenderEncoder->setLabel(MTLSTR("Graphics Render Encoder"));
+ 
+             barrierWait(MetalBarrierStage::GRAPHICS, activeRenderEncoder);
+@@ -3695,6 +4078,8 @@
+             cmdBuffer->encodeWait(interfaceSemaphore->mtl, interfaceSemaphore->mtlEventValue++);
+         }
+ 
++        performance::count(performance::queueWaitCommandBufferCommits);
++        performance::count(performance::commandBufferCommits);
+         cmdBuffer->commit();
+ 
+         // Commit all command lists except the last one
+@@ -3796,7 +4181,14 @@
+ 
+         const std::string deviceName(mtl->name()->utf8String());
+         description.name = deviceName;
++#if PLUME_IOS
++        // MTLDevice.location is a macOS-only selector. iPhone and iPad GPUs are
++        // integrated, so classify them directly instead of messaging an
++        // unavailable selector and aborting during launch.
++        description.type = RenderDeviceType::INTEGRATED;
++#else
+         description.type = mapDeviceType(mtl->location());
++#endif
+         description.driverVersion = 1; // Unavailable
+         description.vendor = mtl->supportsFamily(MTL::GPUFamilyApple1) ? RenderDeviceVendor::APPLE : getRenderDeviceVendor(mtl->registryID());
+         description.dedicatedVideoMemory = mtl->recommendedMaxWorkingSetSize();
+@@ -3856,6 +4248,7 @@
+ 
+     MetalDevice::~MetalDevice() {
+         MetalAutoreleasePool releasePool;
++        pipelineArchive.reset();
+         if (timestampCounterSet != nullptr) {
+             timestampCounterSet->release();
+         }
+@@ -3868,6 +4261,10 @@
+         clearVertexFunction->release();
+         clearColorFunction->release();
+         clearDepthFunction->release();
++        if (colorClearNoWriteState != nullptr) {
++            colorClearNoWriteState->release();
++            performance::count(performance::clearDepthStateReleases);
++        }
+         sharedBlitDescriptor->release();
+ 
+         if (residencySet != nullptr) {
+@@ -3876,6 +4273,27 @@
+         }
+ 
+         mtl->release();
++    }
++
++    void MetalDevice::configurePipelineCache(const std::string& directory, const std::string& namespaceKey) {
++        // Configure once on the host thread before application shader creation.
++        if (!pipelineArchive) pipelineArchive = std::make_unique<MetalPipelineArchive>(mtl, directory, namespaceKey);
++    }
++
++    void MetalDevice::checkpointPipelineCache() {
++        if (pipelineArchive) pipelineArchive->checkpoint();
++    }
++
++    std::string MetalDevice::getPipelineCacheStatus() const {
++        return pipelineArchive ? pipelineArchive->snapshot() : "IOS-SHADER-ARCHIVE v1 enabled=0 status=unconfigured";
++    }
++
++    MTL::RenderPipelineState* MetalDevice::createCachedRenderPipeline(MTL::RenderPipelineDescriptor* descriptor, NS::Error** error) const {
++        return pipelineArchive ? pipelineArchive->create(descriptor, error) : mtl->newRenderPipelineState(descriptor, error);
++    }
++
++    MTL::ComputePipelineState* MetalDevice::createCachedComputePipeline(MTL::ComputePipelineDescriptor* descriptor, NS::Error** error) const {
++        return pipelineArchive ? pipelineArchive->create(descriptor, error) : mtl->newComputePipelineState(descriptor, MTL::PipelineOptionNone, nullptr, error);
+     }
+ 
+     std::unique_ptr<RenderDescriptorSet> MetalDevice::createDescriptorSet(const RenderDescriptorSetDesc &desc) {
+@@ -4109,6 +4527,12 @@
+         clearColorFunction = clearShaderLibrary->newFunction(MTLSTR("clearColorFrag"));
+         clearDepthFunction = clearShaderLibrary->newFunction(MTLSTR("clearDepthFrag"));
+ 
++        // Immutable and device-owned, like the other cached pipeline states.
++        // The host selects the experiment before renderer/device construction.
++        if (performance::cacheClearState) {
++            colorClearNoWriteState = createColorClearDepthState(mtl);
++        }
++
+         // Create depth stencil clear states
+         MTL::StencilDescriptor *stencilDescriptor = MTL::StencilDescriptor::alloc()->init();
+         stencilDescriptor->setDepthStencilPassOperation(MTL::StencilOperationReplace);
+@@ -4160,7 +4584,9 @@
+             std::lock_guard lock(resourcesMutex);
+             if (residencySet != nullptr) {
+                 residencySet->addAllocation(resource);
++                performance::count(performance::residencyAdds);
+                 residencySet->commit();
++                performance::count(performance::residencyCommits);
+             }
+             if (addressable) {
+                 gpuAddressableResources.push_back(resource);
+@@ -4173,7 +4599,9 @@
+             std::lock_guard lock(resourcesMutex);
+             if (residencySet != nullptr) {
+                 residencySet->removeAllocation(resource);
++                performance::count(performance::residencyRemoves);
+                 residencySet->commit();
++                performance::count(performance::residencyCommits);
+             }
+             if (addressable) {
+                 const auto it = std::find(gpuAddressableResources.begin(), gpuAddressableResources.end(), resource);
+diff --git a/plume_metal.h b/plume_metal.h
+--- a/plume_metal.h
++++ b/plume_metal.h
+@@ -47,6 +47,7 @@
+ 
+     struct MetalInterface;
+     struct MetalDevice;
++    struct MetalPipelineArchive;
+     struct MetalCommandQueue;
+     struct MetalTexture;
+     struct MetalTextureView;
+@@ -350,6 +351,9 @@
+         };
+ 
+         MTL::CommandBuffer *mtl = nullptr;
++        // Baseline color-clear states stay owned until GPU completion because
++        // the command buffer deliberately does not retain encoded resources.
++        std::vector<MTL::DepthStencilState*> transientColorClearDepthStates;
+         EncoderType activeType = EncoderType::None;
+         bool startedEncoding = false;
+         MTL::RenderCommandEncoder *activeRenderEncoder = nullptr;
+@@ -711,6 +715,7 @@
+         MTL::DepthStencilState *clearDepthState;
+         MTL::DepthStencilState *clearStencilState;
+         MTL::DepthStencilState *clearDepthStencilState;
++        MTL::DepthStencilState *colorClearNoWriteState = nullptr;
+ 
+         std::mutex clearPipelineStateMutex;
+         std::unordered_map<uint64_t, MTL::RenderPipelineState *> clearRenderPipelineStates;
+@@ -728,9 +733,15 @@
+ 
+         // Counter sets for query pools
+         MTL::CounterSet* timestampCounterSet = nullptr;
++        std::unique_ptr<MetalPipelineArchive> pipelineArchive;
+ 
+         explicit MetalDevice(MetalInterface *renderInterface, const std::string &preferredDeviceName);
+         ~MetalDevice() override;
++        void configurePipelineCache(const std::string& directory, const std::string& namespaceKey) override;
++        void checkpointPipelineCache() override;
++        std::string getPipelineCacheStatus() const override;
++        MTL::RenderPipelineState* createCachedRenderPipeline(MTL::RenderPipelineDescriptor* descriptor, NS::Error** error) const;
++        MTL::ComputePipelineState* createCachedComputePipeline(MTL::ComputePipelineDescriptor* descriptor, NS::Error** error) const;
+         std::unique_ptr<RenderDescriptorSet> createDescriptorSet(const RenderDescriptorSetDesc &desc) override;
+         std::unique_ptr<RenderShader> createShader(const void *data, uint64_t size, const char *entryPointName, RenderShaderFormat format) override;
+         std::unique_ptr<RenderSampler> createSampler(const RenderSamplerDesc &desc) override;
+diff --git a/plume_render_interface.h b/plume_render_interface.h
+--- a/plume_render_interface.h
++++ b/plume_render_interface.h
+@@ -225,6 +225,11 @@
+ 
+     struct RenderDevice {
+         virtual ~RenderDevice() { }
++        // Optional persistent backend cache. Configure once before application
++        // pipelines; checkpoint only at an explicit non-gameplay safe boundary.
++        virtual void configurePipelineCache(const std::string&, const std::string&) { }
++        virtual void checkpointPipelineCache() { }
++        virtual std::string getPipelineCacheStatus() const { return {}; }
+         virtual std::unique_ptr<RenderDescriptorSet> createDescriptorSet(const RenderDescriptorSetDesc &desc) = 0;
+         virtual std::unique_ptr<RenderShader> createShader(const void *data, uint64_t size, const char *entryPointName, RenderShaderFormat format) = 0;
+         virtual std::unique_ptr<RenderSampler> createSampler(const RenderSamplerDesc &desc) = 0;

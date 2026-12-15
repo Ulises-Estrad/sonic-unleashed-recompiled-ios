@@ -22,7 +22,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
 
     steps:
-      - name: Check out private build repository
+      - name: Check out Arcade
         uses: actions/checkout@v4
 
       - name: Install build tools
@@ -57,8 +57,8 @@ jobs:
           cd "$RUNNER_TEMP/UnleashedRecomp"
           git checkout "$SOURCE_COMMIT"
           git submodule update --init --recursive
-          git apply --check "$GITHUB_WORKSPACE/patches/UnleashedRecomp-iOS-Day-Stage-Arcade.patch"
-          git apply "$GITHUB_WORKSPACE/patches/UnleashedRecomp-iOS-Day-Stage-Arcade.patch"
+          python3 "$GITHUB_WORKSPACE/tools/assemble_arcade.py" "$RUNNER_TEMP/UnleashedRecomp" --ios
+          chmod +x ./tools/package_ios_ipa.sh
 
       - name: Test shader warmup and cache policies
         shell: bash
@@ -129,6 +129,9 @@ jobs:
               assert prefix + "Sonic Unleashed" in archive.namelist()
               executable = archive.read(prefix + "Sonic Unleashed")
               markers = (
+                  b"SoloGaia/Finale.bin",
+                  b"SoloGaia/Titan.bin",
+                  b"M8_11_1 begin",
                   b"shader-warmup-1.0.17",
                   b"SDL_TOUCH_MOUSE_EVENTS",
                   b"IOS-SHADER-WARMUP v1",

@@ -1,0 +1,24 @@
+diff --git a/XenosRecomp/CMakeLists.txt b/XenosRecomp/CMakeLists.txt
+--- a/XenosRecomp/CMakeLists.txt
++++ b/XenosRecomp/CMakeLists.txt
+@@ -1,4 +1,6 @@
+ project(XenosRecomp)
++
++option(UNLEASHED_RECOMP "Enable Sonic Unleashed shader specializations" OFF)
+ 
+ if (WIN32)
+     option(XENOS_RECOMP_DXIL "Generate DXIL shader cache" ON)
+@@ -32,6 +34,13 @@
+ 
+ target_precompile_headers(XenosRecomp PRIVATE pch.h)
+ 
++# The standalone host build used by iOS does not inherit the parent target's
++# compile definitions. A CMake cache variable alone does not define a C++ macro.
++if (UNLEASHED_RECOMP)
++    target_compile_definitions(XenosRecomp PRIVATE UNLEASHED_RECOMP)
++    message(STATUS "XenosRecomp: Sonic Unleashed shader specializations enabled")
++endif()
++
+ if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
+     target_compile_options(XenosRecomp PRIVATE -Wno-switch -Wno-unused-variable -Wno-null-arithmetic -fms-extensions)
+ endif()

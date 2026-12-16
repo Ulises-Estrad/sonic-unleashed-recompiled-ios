@@ -31,9 +31,9 @@ Both builds include eight Japanese voice clips. Before entering the stage, set *
 | Boost | Square or R2 |
 | Attack | Release boost, then press Cross → Cross → Circle. You can buffer both follow-ups. |
 | Parry a claw | Press L1 and R1 together. The window lasts 15 frames at 60 fps. |
-| Use the finisher | Land nine moves without taking damage. When the gold aura flares, use Triangle at close range. |
+| Use the finisher | Land three spin kicks without taking damage. When the gold aura flares, use Triangle at close range. |
 
-Each punch sends four projections. The spin kick sends two slashes. A complete combo earns three moves toward the finisher. Triangle delivers the final blow and starts the eye-piercing sequence before Results.
+Punches deal damage and link into the spin kick. Only a kick that connects earns a charge. Either slash can earn it, and hitting with both still counts once. Charge stops at three. Triangle spends all three charges and can deliver the final blow.
 
 ## Project layout
 

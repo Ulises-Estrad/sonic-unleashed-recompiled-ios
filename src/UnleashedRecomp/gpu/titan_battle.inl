@@ -34,7 +34,7 @@ static float strikeEntry(V start, V dir, float distance, V eye, float from, floa
     float d = c / (-b + sqrtf(discriminant));
     return d <= distance ? d : FLT_MAX;
 }
-static constexpr int MaxBoss = 9600, GoldHits = 9, ParryTicks = 15, BurstTicks = 148, LaunchTicks = 46, FallTicks = 112;
+static constexpr int MaxBoss = 9600, RequiredKicks = 3, ParryTicks = 15, BurstTicks = 148, LaunchTicks = 46, FallTicks = 112;
 static constexpr int SwipeTicks = 12;
 static constexpr int ResetOut = 30, ResetBlack = 44, ResetIn = 33;
 static constexpr int WinFade = 44, WinHold = 40;
@@ -151,7 +151,7 @@ struct Battle
     }
     int volley = 0, cooldown = 0, buffer = 0, beat = 0, kind = Rest, left = 0, duration = 0, idle = 46,
         freeze = 0, stagger = 0, flash = 0, flight = 0, contacts = 0, swings = 0;
-    int closeTicks = 0, special = 0, streak = 0, swat = 0, armIndex = 0, throwCount = 0;
+    int closeTicks = 0, special = 0, charge = 0, swat = 0, armIndex = 0, throwCount = 0;
     int blockedAt = -100;
     bool wasClose = false;
     int closeMoves = 0;
@@ -552,7 +552,7 @@ struct Battle
         }
         if (cost)
         {
-            streak = 0;
+            charge = 0;
             gold = 0;
             voice(a, 2);
             a.play("damage", .21f);
@@ -909,7 +909,7 @@ struct Battle
         burstOriginSize = (1.f + 7.15f * clawPull()) /
                           (followDepth() * tanf(XMConvertToRadians(followFov()) * .5f));
         clearActions();
-        streak = 0;
+        charge = 0;
         gold = 0;
         freeze = 0;
         special = 1;
@@ -1049,7 +1049,7 @@ struct Battle
         if (beatIndex>2 || (beatIndex ? quick : cooldown)) return;
         const bool kick=beatIndex==2, counterHit=counter>0;
         const int side=beatIndex ? 1 : -1;
-        // One credit per input. All four fists can damage independently.
+        // Split damage across the projections. Only the kick builds charge.
         const int power=counterHit ? 112 : kick ? 70 : beatIndex ? 27 : 23;
         ++move;
         ++swings;
@@ -1136,7 +1136,7 @@ struct Battle
             cancelMotion();
         }
         else recordStrikes(btn,tap);
-        if ((tap & 4) && length3(pos - eye) <= Near && streak >= GoldHits && !stun && closeTicks < roarLimit() && kind != Roar && !(btn & 16))
+        if ((tap & 4) && length3(pos - eye) <= Near && charge >= RequiredKicks && !stun && closeTicks < roarLimit() && kind != Roar && !(btn & 16))
         {
             startBurst(a);
             return;
@@ -1238,7 +1238,9 @@ struct Battle
                 {
                     ++contacts;
                     ++combo;
-                    streak = min(GoldHits, streak + 1);
+                    // The first slash to connect earns the kick's only charge.
+                    if (h.kick)
+                        charge = min(RequiredKicks, charge + 1);
                     for (auto &peer : hits)
                         if (peer.group == h.group)
                             peer.credited = true;
@@ -1252,7 +1254,7 @@ struct Battle
             }
         }
         if(soundHit)landedSound(a,soundHit->big,soundHit->kick,soundHit->jab);
-        gold += ((streak >= GoldHits ? 1.f : 0.f) - gold) * .17f;
+        gold += ((charge >= RequiredKicks ? 1.f : 0.f) - gold) * .17f;
         erase_if(hits, [](auto &h) { return h.age > h.length; });
         if (!(btn & 16))
             strike(a);

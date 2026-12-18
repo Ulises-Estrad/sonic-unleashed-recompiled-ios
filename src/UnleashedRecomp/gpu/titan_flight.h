@@ -10,6 +10,20 @@ inline constexpr float Cruise = .176f, Boost = .569f;
 inline constexpr unsigned Recenter = 32;
 // From the first actionable stun tick through the last Triangle input.
 inline constexpr int OpeningTicks = 10 * 60;
+
+// Keep one simulation step per 60 Hz refresh when the CPU wakes a few
+// milliseconds early or late. Only the threshold changes. The clock still
+// debits one full tick and carries all remaining time to the next refresh.
+struct StepWindow
+{
+    static constexpr double Tick = 1.0 / 60.0;
+    double margin;
+    constexpr explicit StepWindow(double elapsed)
+        : margin(elapsed >= .55 * Tick && elapsed <= 1.45 * Tick ? .35 * Tick : 0.) {}
+    constexpr double first() const { return Tick - margin; }
+    constexpr double next() const { return Tick + margin; }
+};
+
 inline float speed(float boost)
 {
     return std::lerp(Cruise, Boost, boost);

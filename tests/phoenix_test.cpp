@@ -979,7 +979,7 @@ int main()
         {
         }
     } audio;
-    for (int rate : {30, 60, 120})
+    for (int rate : {30, 60, 120, 144})
     {
         Session s;
         for (int i = 0; i < rate * 3; i++)
@@ -991,14 +991,21 @@ int main()
         s.update({}, 1. / 60., audio);
         assert(s.fight.tick == 181);
     }
-    // Sub-millisecond presentation jitter must not repeat or skip poses.
+    // Phase can drift to either edge of a tick after a late frame. Tiny
+    // variations about that boundary must not repeat or skip poses.
+    constexpr double tick = TitanFlight::StepWindow::Tick;
+    for (double offset : {0., .5 * tick, .99 * tick})
     {
         Session s;
+        s.accumulator = offset;
         for (int i = 1; i <= Fight::IntroTime; ++i)
         {
-            s.update({}, 1. / 60. + (i % 2 ? -.00035 : .00035), audio);
+            s.update({}, tick + (i % 2 ? -.00035 : .00035), audio);
             assert(s.fight.tick == i);
         }
+        s.suspend(0);
+        s.update({}, 3 * tick, audio);
+        assert(s.fight.tick == Fight::IntroTime + 3);
     }
     // Holding a boost through the first volley should produce the same
     // launch positions, helix and contacts at all three render rates.

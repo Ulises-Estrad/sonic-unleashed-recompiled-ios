@@ -9,18 +9,7 @@
 // Fixed 60 Hz simulation. No dependency on the renderer, guest or audio device.
 namespace Dragoon
 {
-// Keep one simulation step per 60 Hz refresh when the CPU wakes a few
-// milliseconds early or late. Only the threshold changes. The clock still
-// debits one full tick and carries all remaining time to the next refresh.
-struct StepWindow
-{
-    static constexpr double Tick = 1.0 / 60.0;
-    double margin;
-    constexpr explicit StepWindow(double elapsed)
-        : margin(elapsed >= .55 * Tick && elapsed <= 1.45 * Tick ? .35 * Tick : 0.) {}
-    constexpr double first() const { return Tick - margin; }
-    constexpr double next() const { return Tick + margin; }
-};
+using TitanFlight::StepWindow;
 struct Point
 {
     float x = 0, y = 0, z = 0;

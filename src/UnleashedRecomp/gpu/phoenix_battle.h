@@ -1636,9 +1636,7 @@ struct Session
 {
     Fight fight{};
     unsigned previous = 0, edges = 0;
-    // Round to the nearest fixed tick. Starting exactly on a boundary
-    // lets tiny variations in 60 Hz presentation alternate 0 and 2 updates.
-    static constexpr double HalfTick = .5 / 60.;
+    static constexpr double HalfTick = .5 * TitanFlight::StepWindow::Tick;
     double accumulator = HalfTick;
     bool japanese = false;
     void suspend(unsigned buttons)
@@ -1657,9 +1655,13 @@ struct Session
         }
         edges |= pad.held & ~previous;
         previous = pad.held;
-        accumulator += std::clamp(dt, 0., .1);
-        while (accumulator >= 1. / 60.)
+        const double elapsed = std::clamp(dt, 0., .1);
+        accumulator += elapsed;
+        const TitanFlight::StepWindow window(elapsed);
+        double due = window.first();
+        while (accumulator >= due)
         {
+            due = window.next();
             pad.tap = edges;
             edges = 0;
             fight.advance(pad, arena);
@@ -1667,7 +1669,7 @@ struct Session
                 audio.reset();
             for (int i = 0; i < fight.soundCount; i++)
                 audio.play(fight.sounds[i], japanese);
-            accumulator -= 1. / 60.;
+            accumulator -= TitanFlight::StepWindow::Tick;
         }
     }
 };

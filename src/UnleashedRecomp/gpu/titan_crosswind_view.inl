@@ -56,7 +56,7 @@ void initCrosswindMesh()
 // the animated player's local motion, with its own nearest-surface depth.
 void renderAttackMotion(V origin,float pixelsPerUnit,float fade)
 {
-    if (!echoTarget || !width || !height) return;
+    if (!echoTarget || !attackColor || !g_backBuffer || !g_backBuffer->texture || !width || !height) return;
 #ifdef UNLEASHED_RECOMP_IOS
     const auto *source = TitanMetal::attackSource(g_backBuffer->texture,
         g_intermediaryBackBufferTexture.get(), width, height,
@@ -155,8 +155,16 @@ void renderCrosswind(const Plan &plan, M orientation, M plane, V center, V cam, 
     cmd->setFramebuffer(g_framebuffer);
     cmd->barriers(RenderBarrierStage::GRAPHICS,
                   RenderTextureBarrier(echoAtlas.get(), RenderTextureLayout::SHADER_READ));
-    cmd->setViewports(RenderViewport(0,0,width,height));
-    cmd->setScissors(RenderRect(0,0,width,height));
+    if (stagePass || stageEffect)
+    {
+        g_dirtyStates.viewport=g_dirtyStates.scissorRect=true;
+        FlushViewport();
+    }
+    else
+    {
+        cmd->setViewports(RenderViewport(0,0,width,height));
+        cmd->setScissors(RenderRect(0,0,width,height));
+    }
 
     // Shift the history behind the live player without changing its projected
     // size. The existing scene depth still masks rocks, claws and terrain.

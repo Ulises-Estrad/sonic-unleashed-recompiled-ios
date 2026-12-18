@@ -1,0 +1,3 @@
+patches/*.patch text eol=lf whitespace=-blank-at-eol
+shaders/*.spv binary
+shaders/*.dxil binary

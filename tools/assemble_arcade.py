@@ -15,6 +15,8 @@ def run(*args, cwd=None):
 
 def add_shader_headers(gpu, ios):
     folder = ROOT / "shaders"
+    for path in sorted(folder.glob("*.dxil")):
+        write_shader(gpu, path.stem, "dx", path)
     for path in sorted(folder.glob("*.spv")):
         stem = path.stem
         if ios:
@@ -31,7 +33,7 @@ def add_shader_headers(gpu, ios):
 
 def write_shader(gpu, stem, mode, file):
     raw = file.read_bytes()
-    assert raw[:4] == (b"MTLB" if mode == "mtl" else b"\x03\x02#\x07")
+    assert raw[:4] == {"dx": b"DXBC", "mtl": b"MTLB", "vk": b"\x03\x02#\x07"}[mode]
     output = gpu / (stem + "_" + mode + ".h")
     with output.open("w") as fp:
         fp.write("alignas(16) static const unsigned char " + stem + "_" + mode + "[] = {\n")

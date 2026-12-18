@@ -37,6 +37,7 @@ static float strikeEntry(V start, V dir, float distance, V eye, float from, floa
 static constexpr int MaxBoss = 9600, RequiredKicks = 3, ParryTicks = 15, BurstTicks = 148, LaunchTicks = 46, FallTicks = 112;
 static constexpr int SwipeTicks = 12;
 static constexpr int ResetOut = 30, ResetBlack = 44, ResetIn = 33;
+static constexpr float GaiaLavaY = -23.05f;
 static constexpr int WinFade = 44, WinHold = 40;
 static constexpr int EventStart = 116 + WinFade + WinHold - BurstTicks;
 // The Inspire scene runs from 0 through 254 at 30 Hz. Hold the last
@@ -47,7 +48,7 @@ static constexpr int EventTicks = 254 * 2, WinRelease = EventStart + EventTicks 
 static constexpr float Edge = 136.f, Near = 23.f, PlayerRadius = .034f;
 static constexpr float EyeRadius = 2.04f, LaserRadius = 1.4f, BeamReach = Edge + 8.f;
 static constexpr int BeamTicks = 210; // 3.5 seconds at 60 simulation ticks/s
-static constexpr float FlightSpeed=.176f, BoostSpeed=.569f, BeamSpeed=.454f;
+static constexpr float FlightSpeed=TitanFlight::Cruise, BoostSpeed=TitanFlight::Boost, BeamSpeed=.454f;
 static_assert(FlightSpeed < BeamSpeed && BeamSpeed < BoostSpeed);
 #include "titan_terrain.inl"
 static V insideStage(V origin, V at)
@@ -187,6 +188,10 @@ struct Battle
     float facing = 0, angle = 0, pitch = 0, turn = 0, tilt = 0, ascend = 0, boost = 0, z = 18, lean = 0,
           zoom = 0, pan = 0, kickback = 0, thrust = 0, gold = 0;
     V lensOffset = v();
+    void updateGold()
+    {
+        gold = TitanFlight::readyGlow(gold, charge >= RequiredKicks);
+    }
     int boostStart = -1, boostEnd = -100;
     bool spent = false, repelled = false, boosting = false, pendingParry = false;
     vector<Hit> hits;
@@ -460,21 +465,24 @@ struct Battle
         right = r.r[0];
         up = r.r[1];
     }
+    float blendFlight(V offset, V travel)
+    {
+        float yaw = atan2f(XMVectorGetX(offset), XMVectorGetZ(offset));
+        // Camera-relative controls stay untouched. Project the flight vector
+        // into the radial, boss-facing frame for the six movement clips.
+        float planar = hypotf(XMVectorGetX(offset), XMVectorGetZ(offset));
+        float elevation = atan2f(-XMVectorGetY(offset), planar);
+        TitanFlight::turn(t, yaw, elevation, planar, flightYaw, flightPitch);
+        M axes = rot(flightPitch, flightYaw, 0);
+        TitanFlight::weights(dot3(travel,axes.r[0]), dot3(travel,axes.r[1]), -dot3(travel,axes.r[2]),
+                             lean, ascend, thrust);
+        return yaw;
+    }
     void fly(Audio &a, unsigned btn, float dx, float dy, float rx, float ry)
     {
-        auto stick = [](float &x, float &y) {
-            float n = hypotf(x, y), m = sat((n - .145f) / .855f) / max(.001f, n);
-            x *= m;
-            y *= m;
-        };
-        stick(dx, dy);
-        stick(rx, ry);
-        // Retain the chosen world-space aim on stick release. Nothing reads
-        // the boss position into the attack or right-stick basis in free flight.
-        turn += (rx * (.014f + .043f * fabsf(rx)) - turn) * .29f;
-        tilt += (ry * (.011f + .030f * fabsf(ry)) - tilt) * .29f;
-        angle -= turn;
-        pitch = clamp(pitch + tilt, -1.545f, 1.545f);
+        TitanFlight::stick(dx,dy);
+        // Retain the chosen world-space aim on stick release.
+        TitanFlight::rotate(rx,ry,turn,tilt,angle,pitch);
         orient();
         bool fast = (btn & 16) && !stun && !parry;
         if (fast && !boosting)
@@ -485,12 +493,12 @@ struct Battle
         if (!fast && boosting)
             boostEnd = t;
         boosting = fast;
-        boost += ((fast ? 1.f : 0.f) - boost) * .18f;
+        TitanFlight::boost(fast,boost);
         if (fast && hypotf(dx, dy) < .15f)
             dy = 1;
         if (stun)
             dx = dy = 0;
-        velocity += ((right * dx + forward * dy) * std::lerp(FlightSpeed,BoostSpeed,boost) - velocity) * .21f;
+        velocity += ((right * dx + forward * dy) * TitanFlight::speed(boost) - velocity) * .21f;
         V wanted = stun ? mix(launchFrom, launchTo, 1 - powf(float(stun - 1) / (LaunchTicks - 1), 2.24f))
                         : pos + velocity;
         V next = insideStage(eye,wanted);
@@ -500,20 +508,7 @@ struct Battle
         pos = insideStage(eye,slide);
         V offset = pos - eye;
         z = length3(offset);
-        float yaw = atan2f(XMVectorGetX(offset), XMVectorGetZ(offset));
-        // Camera-relative controls stay untouched. Project the flight vector
-        // into the radial, boss-facing frame for the six movement clips.
-        float planar = hypotf(XMVectorGetX(offset), XMVectorGetZ(offset));
-        if (!t || t == 1) flightYaw = yaw;
-        else if (planar > .05f)
-            flightYaw += clamp(remainderf(yaw-flightYaw, XM_2PI), -.13f, .13f);
-        float elevation = atan2f(-XMVectorGetY(offset), planar);
-        flightPitch = t <= 1 ? elevation : flightPitch+clamp(elevation-flightPitch, -.105f, .105f);
-        M axes = rot(flightPitch, flightYaw, 0);
-        V travel = right * dx + forward * dy;
-        lean += clamp((dot3(travel,axes.r[0])-lean)*.17f, -.115f, .115f);
-        ascend += (dot3(travel,axes.r[1])-ascend)*.15f;
-        thrust += clamp((-dot3(travel,axes.r[2])-thrust)*.17f, -.125f, .125f);
+        float yaw=blendFlight(offset,right * dx + forward * dy);
         float yawStep = clamp(remainderf(yaw - facing, XM_2PI) * .089f, -.042f, .042f);
         if (kind == Laser && !special)
         {
@@ -533,7 +528,8 @@ struct Battle
         bossYawStep = yawStep;
         facing += yawStep;
     }
-    void push(Audio &a, int cost, bool fromSeeker = false)
+    void push(Audio &a, int cost, bool fromSeeker = false, bool damageVoice = true,
+              bool ringSound = true)
     {
         if ((stun && cost != 0) || dead || special)
             return;
@@ -554,9 +550,9 @@ struct Battle
         {
             charge = 0;
             gold = 0;
-            voice(a, 2);
+            if (damageVoice) voice(a, 2);
             a.play("damage", .21f);
-            a.play("rings", .50f);
+            if (ringSound) a.play("rings", .50f);
         }
         clearActions();
         stun = LaunchTicks;
@@ -1042,31 +1038,17 @@ struct Battle
         if (tap & 1) enqueue(1);
         if (tap & 2) enqueue(2);
     }
-    void strike(Audio &a)
+    void projectStrike(int beatIndex,int power,bool counterHit)
     {
-        if (!buffer || parry || stun || swat>12) return;
-        const int beatIndex=linkWait ? links : 0;
-        if (beatIndex>2 || (beatIndex ? quick : cooldown)) return;
-        const bool kick=beatIndex==2, counterHit=counter>0;
+        const bool kick=beatIndex==2;
         const int side=beatIndex ? 1 : -1;
-        // Split damage across the projections. Only the kick builds charge.
-        const int power=counterHit ? 112 : kick ? 70 : beatIndex ? 27 : 23;
-        ++move;
-        ++swings;
-        voice(a, kick ? 1 : 0);
-        swat=0;
-        releaseTicks=0;
-        poseTick=Rig::PunchFrames*beatIndex;
-        if (!beatIndex) trailStarts[1]=trailStarts[2]=-1;
-        trailStarts[beatIndex]=t;
-        links=beatIndex+1;
         // Follow the approved contact sheet, relative to each accepted press.
         // Both S08 arcs use the same rotation. Their shake directions differ.
         const int count=kick?2:4;
         for(int i=0;i<count;++i)
         {
-            const int impact=(kick ? Rig::SlashContact[i] : Rig::FistContact[beatIndex])-poseTick;
-            const int launch=kick ? Rig::SlashLaunch[i]-poseTick : 0;
+            const int impact=(kick ? Rig::SlashContact[i] : Rig::FistContact[beatIndex])-Rig::PunchFrames*beatIndex;
+            const int launch=kick ? Rig::SlashLaunch[i]-Rig::PunchFrames*beatIndex : 0;
             float laneX=kick?0.f:side*(i%2?-1.f:1.f)*(i<2?.067f:.045f);
             float laneY=kick?0.f:(i==0||i==3?.052f:-.048f)+side*.008f;
             V ray=unit(forward+right*laneX+up*laneY);
@@ -1076,6 +1058,29 @@ struct Battle
             hits.back().group=swings;
             hits.back().jab=i;
         }
+    }
+    void projectStudio(int beatIndex,int power,bool counterHit)
+    {
+        swat=0;
+        releaseTicks=0;
+        poseTick=Rig::PunchFrames*beatIndex;
+        if (!beatIndex) trailStarts[1]=trailStarts[2]=-1;
+        trailStarts[beatIndex]=t;
+        links=beatIndex+1;
+        projectStrike(beatIndex,power,counterHit);
+    }
+    void strike(Audio &a)
+    {
+        if (!buffer || parry || stun || swat>12) return;
+        const int beatIndex=linkWait ? links : 0;
+        if (beatIndex>2 || (beatIndex ? quick : cooldown)) return;
+        const bool kick=beatIndex==2, counterHit=counter>0;
+        // Split damage across the projections. Only the kick builds charge.
+        const int power=counterHit ? 112 : kick ? 70 : beatIndex ? 27 : 23;
+        ++move;
+        ++swings;
+        voice(a, kick ? 1 : 0);
+        projectStudio(beatIndex,power,counterHit);
         --buffer;
         counter=0;
         quick=Rig::PunchFrames;
@@ -1254,7 +1259,7 @@ struct Battle
             }
         }
         if(soundHit)landedSound(a,soundHit->big,soundHit->kick,soundHit->jab);
-        gold += ((charge >= RequiredKicks ? 1.f : 0.f) - gold) * .17f;
+        updateGold();
         erase_if(hits, [](auto &h) { return h.age > h.length; });
         if (!(btn & 16))
             strike(a);

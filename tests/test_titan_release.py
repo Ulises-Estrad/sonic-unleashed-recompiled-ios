@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import json
+import plistlib
 from pathlib import Path
 import re
 import sys
@@ -11,19 +12,37 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from inject_userdata_into_ipa import standard_zip_offsets
-from package_titan import entries
+from package_titan import entries, check_boss_code
 from split_file import split_file
 
 
 class TitanRelease(unittest.TestCase):
+    def test_boss_assets_require_corresponding_iphone_code(self):
+        prefix = "Payload/Arcade.app/"
+        phoenix = b"GoToChinaBoss Phoenix.bin"
+        dragoon = b"GoToEggManLandBoss SoloGaia/Dragoon/Scene.bin SoloGaia/Dragoon/Audio.bin"
+        with TemporaryDirectory() as folder:
+            app = Path(folder) / "code.ipa"
+            for binary in [b"base", phoenix, dragoon, phoenix + dragoon]:
+                with zipfile.ZipFile(app, "w") as archive:
+                    archive.writestr(prefix + "Info.plist", plistlib.dumps({"CFBundleExecutable": "Arcade"}))
+                    archive.writestr(prefix + "Arcade", binary)
+                if phoenix in binary and dragoon in binary:
+                    check_boss_code(app, phoenix=True, dragoon=True)
+                else:
+                    with self.assertRaises(ValueError):
+                        check_boss_code(app, phoenix=True, dragoon=True)
+
     def test_arcade_selector_contains_all_base_stages_and_the_final_boss(self):
         text = (ROOT / "src/UnleashedRecomp/patches/arcade_native_catalog.h").read_text(encoding="utf-8")
         rows = re.findall(r'^\s*\{(\d+), (\d+), "(\w+)", "([^"]+)"', text, re.M)
         base = json.loads((ROOT / "arcade/stages.json").read_bytes())
         expected = [(i, stage["label"]) for c in base["countries"] for i, stage in enumerate(c["stages"])]
-        self.assertEqual([(int(i), name) for _, i, _, name in rows[:-1]], expected)
-        self.assertEqual(rows[-1], ("8", "1", "GoToDarkGaia", "Dark Gaia"))
-        self.assertEqual(len({row[2] for row in rows}), 53)
+        self.assertIn(("2", "7", "GoToChinaBoss", "Dark Gaia Phoenix"), rows)
+        self.assertEqual([(int(i), name) for _, i, seq, name in rows[:-2] if seq != "GoToChinaBoss"], expected)
+        self.assertEqual(rows[-2:], [("8", "1", "GoToDarkGaia", "Dark Gaia"),
+                                     ("8", "2", "GoToEggManLandBoss", "Egg Dragoon")])
+        self.assertEqual(len({row[2] for row in rows}), 55)
 
     def test_unchanged_game_data_and_original_sounds(self):
         files = entries()
@@ -34,6 +53,14 @@ class TitanRelease(unittest.TestCase):
         self.assertIn("game/Sound/bgm_boss_last2.csb", files)
         self.assertEqual(files["save/SYS-DATA"], "d38076bf3be1467069ddd269db52019f0f2e6c2ed6de506b594a6f1d9e498ed2")
         self.assertFalse(any(n.endswith((".toml", ".mp4", ".log", ".py", ".pdb")) for n in files))
+
+    def test_separate_dragoon_pack_preserves_every_base_asset(self):
+        base = entries()
+        full = entries(dragoon=True)
+        self.assertEqual({k: full[k] for k in base}, base)
+        self.assertEqual(set(full)-set(base), {
+            "SoloGaia/Dragoon/Scene.bin", "SoloGaia/Dragoon/Audio.bin",
+            "SoloGaia/Dragoon/bgm_boss_last2.csb"})
 
     def test_zip_defaults_restored_on_error(self):
         before = zipfile.ZIP64_LIMIT

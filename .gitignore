@@ -1,6 +1,9 @@
+/work/
 input-parts/
 release-parts/
 *.ipa
 *.tar
 __pycache__/
 *.pyc
+/Play/SoloGaia/Phoenix.bin
+/Play/SoloGaia/Dragoon/

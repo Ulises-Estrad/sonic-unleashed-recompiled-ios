@@ -1,3 +1,60 @@
+// Both fights use the same spinning common ring, launch arc and fade.
+// A Vulcan round can emit a single ring without putting Sonic in stun.
+static void drawLostRing(View &g,V pos,const M &orientation,const M &cameraPlane,
+                         float perspective,int index,float u,bool solid=true)
+{
+    const V right=cameraPlane.r[0], up=cameraPlane.r[1], forward=-cameraPlane.r[2];
+    float a=index*2.39996f, spread=(.26f+.037f*(index%5))*(1.48f*u-.48f*u*u);
+    V off=(right*cosf(a)+up*sinf(a))*spread+up*(.31f*u-.53f*u*u)+forward*(.026f+.225f*u);
+    float size=.036f*ease((1-u)*LaunchTicks/13.f)*ease(u*12);
+    g.draw(g.ring,scale(size*perspective)*rot(.16f,a+u*10,0)*orientation*
+           tr(pos+off*perspective),6,XMVectorSplatOne(),solid);
+}
+
+// The full scatter and magma crown share the native SSonic_damage clock.
+static void drawDamageEffects(View &g, const Battle &b, const M &orientation, const M &cameraPlane,
+                              float perspective, V origin=v(), float units=1.f, Mesh *crown=nullptr,
+                              bool scatter=true)
+{
+    const V pos=origin+b.pos*units;
+    const float t=b.t/60.f;
+    if (b.dead >= 80)
+    {
+        // Use the native magma crown at surface contact. Fade it with the
+        // stage and let the original death clip continue below the rim.
+        V surface = origin+XMVectorSetY(b.launchTo,GaiaLavaY)*units;
+        float age = float(b.dead-80);
+        float spread = ease(age/11.f);
+        float life = ease(age/4.f)*(1-ease((age-9)/14.f));
+        const float size=crown ? units*2.45f : 1.f;
+        g.draw(crown ? *crown : g.splash,scale((.28f+1.78f*spread)*size/159.f)*rot(0,t,0)*tr(surface),7,
+               XMVectorSet(1,.74f,.29f,life));
+        // Dragoon's lava writes depth. Keep the entire glow above the surface.
+        const M glow=crown ? rot(XM_PIDIV2,0,0)*tr(surface+v(0,.045f*units,0)) : cameraPlane*tr(surface);
+        g.draw(g.halo,scale((.57f+2.35f*spread)*size)*glow,7,
+               XMVectorSet(1,.42f,.015f,life*.89f));
+    }
+    if (scatter && b.stun && !b.repelled)
+    {
+        const float u=(LaunchTicks-b.stun)/float(LaunchTicks);
+        for (int i=0;i<13;++i)
+            drawLostRing(g,pos,orientation,cameraPlane,perspective,i,u);
+    }
+}
+
+// Use the same 13 common rings for both fights. Stun counts down
+// through a fatal fall too. A harmless push never costs rings.
+static void drawDamageRings(View &g, const Battle &b, V right, V up, V forward,
+                            const M &orientation, float perspective)
+{
+    if (!b.stun || b.repelled)
+        return;
+    float u = (LaunchTicks - b.stun) / float(LaunchTicks);
+    const M plane(right, up, -forward, XMVectorSet(0,0,0,1));
+    for (int i = 0; i < 13; i++)
+        drawLostRing(g,b.pos,orientation,plane,perspective,i,u,false);
+}
+
 // D21 / P22 / S08 / C5 / T01. Depth-tested in the same camera as both actors.
 // Each line has a stable world-space centreline. Only its narrow edge faces the lens.
 static void drawImpacts(View &g, const Battle &b, V cam,V forward,const M &plane,

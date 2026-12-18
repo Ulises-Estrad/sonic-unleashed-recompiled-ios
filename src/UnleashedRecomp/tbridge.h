@@ -1,5 +1,10 @@
 #include <kernel/xam.h>
+#include <cpu/guest_stack_var.h>
+#include <patches/phoenix_route.h>
+#include <patches/dragoon_route.h>
+#include "gpu/titan_flight.h"
 #include <os/logger.h>
+#include <array>
 #include <atomic>
 // The guest director requests entry and consumes the result on its own update thread.
 enum class TitanPhase : unsigned
@@ -19,9 +24,68 @@ bool TitanOnResults()
 {
     return titanResults.load();
 }
+
+// The guest dispatches particle births synchronously inside the effect
+// update. Keep the update itself, including its lifetime and cleanup, and
+// let existing particles expire. No changes to shared particle archives.
+static thread_local bool skipArenaBirths = false;
+PPC_FUNC_IMPL(__imp__sub_82E8A838);
+PPC_FUNC(sub_82E8A838)
+{
+    const bool previous = skipArenaBirths;
+    // CEffect stores its shared name at +0x60.
+    const auto name = PhoenixRoute::selected ? PPC_LOAD_U32(ctx.r3.u32 + 0x60) : 0u;
+    skipArenaBirths = name && PhoenixRoute::hiddenArenaEffect(reinterpret_cast<const char *>(base + name));
+    __imp__sub_82E8A838(ctx, base);
+    skipArenaBirths = previous;
+}
+
+PPC_FUNC_IMPL(__imp__sub_82E92108);
+PPC_FUNC(sub_82E92108)
+{
+    if (!skipArenaBirths)
+        __imp__sub_82E92108(ctx, base);
+}
+
+// Loading a bank polls the CRI worker until the package and cue sheet are
+// ready. Register the results music for both bosses alongside the clear jingle
+// during stage loading. The original director still owns playback and teardown.
+PPC_FUNC_IMPL(__imp__sub_82E5B7C8);
+PPC_FUNC(sub_82E5B7C8)
+{
+    if ((PhoenixRoute::selected || DragoonRoute::selected) && ctx.r5.u32 && !ctx.r6.u32)
+    {
+        const auto name = reinterpret_cast<const char *>(base + ctx.r5.u32);
+        const bool preload = std::strcmp(name, "bgm_jingle_bossclear") == 0;
+        const bool results = TitanOnResults() && std::strcmp(name, PhoenixRoute::resultBank) == 0;
+        if (preload || results)
+        {
+            const auto owner = ctx.r3.u32, device = ctx.r4.u32;
+            auto read = [&](uint32_t p) { return PPC_LOAD_U32(p); };
+            auto matches = [&](uint32_t p) {
+                return p && std::strcmp(reinterpret_cast<const char *>(base + p), PhoenixRoute::resultBank) == 0;
+            };
+            if (preload)
+                __imp__sub_82E5B7C8(ctx, base);
+            if (PhoenixRoute::hasResultBank(read(owner), read, matches))
+                return;
+            if (preload)
+            {
+                guest_stack_var<std::array<char, 16>> bank;
+                static_assert(sizeof(PhoenixRoute::resultBank) <= sizeof(*bank));
+                std::memcpy(bank->data(), PhoenixRoute::resultBank, sizeof(PhoenixRoute::resultBank));
+                GuestToHostFunction<void>(__imp__sub_82E5B7C8, owner, device, bank->data(), 0u);
+                return;
+            }
+        }
+    }
+    __imp__sub_82E5B7C8(ctx, base);
+}
+
 extern "C" void SoloTitanBegin(unsigned owner)
 {
     titanFinishTime = -1.f;
+    DragoonRoute::clearTicks = -1;
     titanResults = false;
     titanDirector = owner;
     titanPhase = TitanPhase::Pending;
@@ -68,6 +132,8 @@ static unsigned TitanInput(float *x, float *y, float *yaw, float *pitch)
         result |= 4;
     if ((btn & XAMINPUT_GAMEPAD_X) || g.bRightTrigger > 30)
         result |= 16;
+    if ((PhoenixRoute::selected || DragoonRoute::selected) && (btn & XAMINPUT_GAMEPAD_RIGHT_THUMB))
+        result |= TitanFlight::Recenter;
     if (!GameWindow::s_isFocused)
         result |= 128;
     return result;
@@ -111,7 +177,9 @@ static bool CheckTitan()
     {
         // The live document continues animating throughout M8_11_1. Snapshot
         // the stage clock once, on the frame that the last strike connects.
-        if (TitanFinishing() && titanFinishTime.load() < 0 && scene && scene->m_pMember)
+        if (DragoonRoute::selected && DragoonRoute::clearTicks.load() >= 0)
+            titanFinishTime = DragoonRoute::clearTicks.load() / 60.f;
+        else if (TitanFinishing() && titanFinishTime.load() < 0 && scene && scene->m_pMember)
         {
             auto *member = reinterpret_cast<const uint8_t *>(scene->m_pMember.operator->());
             be<float> seconds;
@@ -132,6 +200,8 @@ static bool CheckTitan()
 extern "C" bool PracticeTitan(unsigned owner)
 {
     static bool practice = std::getenv("ARCADE_TITAN_PRACTICE") != nullptr;
+    if (PhoenixRoute::selected || DragoonRoute::selected)
+        return titanPhase == TitanPhase::Idle && !App::s_isLoading;
     if (!practice || titanPhase != TitanPhase::Idle)
         return false;
     if (owner != practiceOwner)

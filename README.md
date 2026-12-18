@@ -2,7 +2,9 @@
 
 **[Download for iOS and Windows](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/releases/tag/v1.0.19-titan.4)** · [Build guide](docs/Build.md) · [What was tested](docs/Verification.md) · [Original files](https://github.com/Ulises-Estrad/sonic-unleashed-recompiled-ios/releases/tag/recovery-v1.0.3)
 
-Play 53 stages and boss encounters across nine countries using a controller. **Continue** opens the world map. Switch countries with L1 and R1, then move up or down to choose an act.
+Play up to 55 stages and boss encounters across nine countries using a controller. **Continue** opens the world map. Switch countries with L1 and R1, then move up or down to choose an act.
+
+The combined build adds [Dark Gaia Phoenix](docs/Phoenix.md) in Chun-Nan and [Egg Dragoon](docs/Dragoon.md) after Dark Gaia in Eggmanland. Each entry appears when its own pack is present. The linked Titan releases retain their original 53 entries.
 
 ## Download
 

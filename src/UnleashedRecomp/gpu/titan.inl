@@ -1,12 +1,19 @@
 #include <chrono>
 #include <DirectXMath.h>
+#include <DirectXPackedVector.h>
 #include <patches/camera_patches.h>
 #include <patches/arcade_music.h>
 #include <user/paths.h>
 extern bool TitanOnResults();
 #include "titan_mix.h"
 #include "titan_voice.h"
+#include "titan_flight.h"
+#include "phoenix_scene.h"
+#include "phoenix_label.h"
+#include "dragoon_fight.h"
+#include "dragoon_label.h"
 #include <fstream>
+#include <future>
 #include <map>
 namespace TitanNative
 {
@@ -144,6 +151,7 @@ struct Part
     RenderVertexBufferView vertex{};
     RenderIndexBufferView index{};
     unsigned last = 0;
+    bool resident = false;
 };
 using Mesh = vector<Part>;
 static void loadTerrain(File &, Mesh &);
@@ -269,10 +277,13 @@ struct View
     float aspect = 16.f / 9;
     std::unique_ptr<RenderPipeline> opaque, alpha, additive, mask, rockMask, rockSolid;
     std::unique_ptr<RenderTexture> depth;
+    #include "dragoon_materials.inl"
+    #include "dragoon_view.inl"
     std::map<RenderTexture *, std::unique_ptr<RenderFramebuffer>> targets;
     std::map<S, std::unique_ptr<RenderTexture>> textures;
     std::map<S, unsigned> images;
     map<S, unique_ptr<GuestTexture>> hudImages;
+    vector<unsigned> sonicGaugeLabel;
     Rig boss, sonic;
     struct EventCamera { XMFLOAT3 eye, target; float roll, fov; };
     EventCamera finishCamera[2]{};
@@ -313,6 +324,7 @@ struct View
     vector<vector<Vertex>> bindShape, playerShape;
     float jaw = 0;
     Frame f{};
+    RenderPipeline *stageEffect=nullptr, *stageAlpha=nullptr;
     float flash = 0, shotTime = 0;
     bool ready = false;
     void part(Mesh &m, S key, vector<Vertex> &a, vector<unsigned short> &b, int lit = 0)
@@ -327,6 +339,22 @@ struct View
             int n = file.n(), z = file.n(), l = file.n();
             auto a = file.many<Vertex>(n);
             auto b = file.many<unsigned short>(z);
+            // Early Titan packs store the common ring's original vertex layout
+            // in these float slots. Decode its signed 11/11/10 normal and half2
+            // UVs before interpolation. Already expanded meshes pass through.
+            if (&m == &ring)
+                for (auto &vert : a)
+                {
+                    if (std::bit_cast<uint32_t>(vert.n.x) != 0x00ffffffu ||
+                        std::bit_cast<uint32_t>(vert.n.y) != 0xff000000u)
+                        continue;
+                    auto packed = std::bit_cast<uint32_t>(vert.n.z);
+                    vert.n = {float(int32_t(packed << 21) >> 21) / 1023.f,
+                              float(int32_t(packed << 10) >> 21) / 1023.f,
+                              float(int32_t(packed) >> 22) / 511.f};
+                    auto uv = std::bit_cast<PackedVector::XMHALF2>(vert.uv.x);
+                    XMStoreFloat2(&vert.uv, PackedVector::XMLoadHalf2(&uv));
+                }
             part(m, key, a, b, l);
         }
     }
@@ -340,7 +368,13 @@ struct View
         part(mesh, name, quad, ids);
     }
     #include "titan_crosswind_view.inl"
-    void init()
+    void uploadTexture(const S &,int,int,const vector<unsigned> &);
+    void loadTextures(File &, const char *label, const char *title);
+    void uploadRGBA(const S &key, int w, int h, const vector<unsigned> &pixels)
+    {
+        uploadTexture(key, w, h, pixels);
+    }
+    void createPipelines()
     {
         auto vs = make_titan_vs();
         auto ps = make_titan_ps();
@@ -383,56 +417,14 @@ struct View
         additive = g_device->createGraphicsPipeline(desc);
         if (!opaque || !alpha || !additive || !mask || !rockMask || !rockSolid)
             throw runtime_error("Titan pipeline creation failed");
+    }
+    void init()
+    {
+        createPipelines();
         File file("SoloGaia/Titan.bin");
         if (file.n() != 108)
             throw runtime_error("Asset version mismatch");
-        auto &cmd = g_commandLists[g_frame];
-        for (int i = file.n(); i >= 0; --i)
-        {
-            int w = 0, h = 0;
-            S k;
-            vector<unsigned> pix;
-            if (i)
-            {
-                k = file.text();
-                w = file.n();
-                h = file.n();
-                pix = file.many<unsigned>(w * h);
-            }
-            else
-            {
-                k = "mat_titan_name";
-                pix = bossName(w, h);
-            }
-            auto &texture = textures[k];
-            texture =
-                g_device->createTexture(RenderTextureDesc::Texture2D(w, h, 1, RenderFormat::R8G8B8A8_UNORM));
-            unsigned pitch = (w * 4 + 255) & ~255u;
-            auto alloc = g_uploadAllocators[g_frame].allocate(pitch * h, PLACEMENT_ALIGNMENT);
-            for (int j = 0; j < h; j++)
-                memcpy((char *)alloc.memory + j * pitch, pix.data() + j * w, w * 4);
-            cmd->barriers(RenderBarrierStage::COPY,
-                          RenderTextureBarrier(texture.get(), RenderTextureLayout::COPY_DEST));
-            cmd->copyTextureRegion(RenderTextureCopyLocation::Subresource(texture.get(), 0),
-                                   RenderTextureCopyLocation::PlacedFootprint(alloc.buffer,
-                                                                              RenderFormat::R8G8B8A8_UNORM, w,
-                                                                              h, 1, pitch / 4, alloc.offset));
-            cmd->barriers(RenderBarrierStage::GRAPHICS,
-                          RenderTextureBarrier(texture.get(), RenderTextureLayout::SHADER_READ));
-            unsigned iTex = g_textureDescriptorAllocator.allocate();
-            images[k] = iTex;
-            if (k.starts_with("mat_"))
-            {
-                auto sprite = std::make_unique<GuestTexture>(ResourceType::Texture);
-                sprite->descriptorIndex = iTex;
-                sprite->texture = texture.get();
-                sprite->width = w;
-                sprite->height = h;
-                sprite->layout = RenderTextureLayout::SHADER_READ;
-                hudImages[k] = std::move(sprite);
-            }
-            g_textureDescriptorSet->setTexture(iTex, texture.get(), RenderTextureLayout::SHADER_READ);
-        }
+        loadTextures(file, "mat_titan_name", "PERFECT DARK GAIA");
         for (auto p : {&boss, &sonic})
         {
             p->read(file);
@@ -460,6 +452,28 @@ struct View
         }
         for (auto mesh : {&rock, &laser, &orb, &cone, &ring, &fragment})
             load(file, *mesh);
+        // Some archived rings have packed values in the normal stream
+        // (including non-finite floats). Recover the torus normals once,
+        // before either stage lights the common damage rings.
+        for (auto &part:ring)
+        {
+            float inner=FLT_MAX, outer=0;
+            for (const auto &vert:part.vb)
+            {
+                const float radius=hypotf(vert.p.x,vert.p.y);
+                inner=min(inner,radius);
+                outer=max(outer,radius);
+            }
+            for (auto &vert:part.vb)
+            {
+                const auto &n=vert.n;
+                if (max({fabsf(n.x),fabsf(n.y),fabsf(n.z)})<=1.01f &&
+                    fabsf(n.x*n.x+n.y*n.y+n.z*n.z-1.f)<.05f) continue;
+                V point=XMLoadFloat3(&vert.p);
+                V center=XMVector3Normalize(XMVectorSetZ(point,0))*(.5f*(inner+outer));
+                XMStoreFloat3(&vert.n,XMVector3Normalize(point-center));
+            }
+        }
         // The fractured shield rock is authored around its parent rock's pivot.
         // Give each tumbling chip a local pivot and a known bounding radius.
         {
@@ -520,7 +534,7 @@ struct View
         }
         ready = true;
     }
-    void begin(V eye, V target, float fov,V up)
+    void prepareEffectDepth()
     {
         auto &cmd = g_commandLists[g_frame];
         if (!depth || width != int(g_backBuffer->width) || height != int(g_backBuffer->height))
@@ -534,6 +548,11 @@ struct View
             cmd->barriers(RenderBarrierStage::GRAPHICS,
                           RenderTextureBarrier(depth.get(), RenderTextureLayout::DEPTH_WRITE));
         }
+    }
+    void begin(V eye, V target, float fov,V up)
+    {
+        auto &cmd = g_commandLists[g_frame];
+        prepareEffectDepth();
         f.eye = eye;
         f.vp = XMMatrixLookAtRH(eye, target, up) *
                XMMatrixPerspectiveFovRH(XMConvertToRadians(fov), aspect, .0049f, 800);
@@ -559,7 +578,7 @@ struct View
     void bindPart(Part &p)
     {
         auto &cmd = g_commandLists[g_frame];
-        if (p.last != serial)
+        if (!p.resident && p.last != serial)
         {
             auto &upload = g_uploadAllocators[g_frame];
             auto a = upload.allocate<false>(p.vb.data(), p.vb.size() * sizeof(Vertex), alignof(Vertex));
@@ -572,24 +591,27 @@ struct View
         cmd->setVertexBuffers(0, &p.vertex, 1, &slot);
         cmd->setIndexBuffer(&p.index);
     }
-    void draw(Mesh &mesh, M mat, int mode = 0, V color = XMVectorSplatOne())
+    void draw(Mesh &mesh, M mat, int mode = 0, V color = XMVectorSplatOne(), bool solid = false)
     {
         auto &cmd = g_commandLists[g_frame];
         f.obj = mat;
         f.tint = color;
-        cmd->setPipeline(mode == 19 ? opaque.get() :
+        const V curve = f.shotCurve;
+        cmd->setPipeline(stagePass ? stagePass->get(mode, solid) :
+                         stageEffect ? ((mode==7 || mode==16 || mode==17) ? stageEffect : stageAlpha) :
+                         mode == 19 ? opaque.get() :
                          &mesh == &rock ? (mode == 12 ? rockMask.get() : rockSolid.get()) :
                          (mode == 12 || mode == 14) ? mask.get() : (mode == 7 || mode == 15 || mode == 16 || mode == 17) ? additive.get() :
                          (mode == 3 || mode == 4 || mode >= 8) ? alpha.get() : opaque.get());
         for (auto &p : mesh)
         {
-            f.param = XMVectorSet(float(mode), float(p.lit), (mode == 8 || mode == 16) ? shotTime : mode >= 9 ? jaw : flash,
-                                  float(images.at(p.tex)));
+            setMaterial(mode,p);
             auto &upload = g_uploadAllocators[g_frame];
             SetRootDescriptor(upload.allocate<false>(&f, sizeof(f), 256), 0);
             bindPart(p);
             cmd->drawIndexedInstanced(p.size, 1, 0, 0, 0);
         }
+        f.shotCurve = curve;
     }
     // Reconstruct depth after post processing from the exact animated
     // silhouettes. The mask writes depth and leaves every colour untouched.
@@ -686,6 +708,72 @@ struct View
 #include "titan_hud.inl"
 };
 
+void View::uploadTexture(const S &k,int w,int h,const vector<unsigned> &pix)
+{
+    auto &cmd = g_commandLists[g_frame];
+    auto &texture = textures[k];
+    texture =
+        g_device->createTexture(RenderTextureDesc::Texture2D(w, h, 1, RenderFormat::R8G8B8A8_UNORM));
+    unsigned pitch = (w * 4 + 255) & ~255u;
+    auto alloc = g_uploadAllocators[g_frame].allocate(pitch * h, PLACEMENT_ALIGNMENT);
+    for (int j = 0; j < h; j++)
+        memcpy((char *)alloc.memory + j * pitch, pix.data() + j * w, w * 4);
+    cmd->barriers(RenderBarrierStage::COPY,
+                  RenderTextureBarrier(texture.get(), RenderTextureLayout::COPY_DEST));
+    cmd->copyTextureRegion(RenderTextureCopyLocation::Subresource(texture.get(), 0),
+                           RenderTextureCopyLocation::PlacedFootprint(alloc.buffer,
+                                                                      RenderFormat::R8G8B8A8_UNORM, w,
+                                                                      h, 1, pitch / 4, alloc.offset));
+    cmd->barriers(RenderBarrierStage::GRAPHICS,
+                  RenderTextureBarrier(texture.get(), RenderTextureLayout::SHADER_READ));
+    unsigned iTex = g_textureDescriptorAllocator.allocate();
+    images[k] = iTex;
+    if (k.starts_with("mat_"))
+    {
+        auto sprite = std::make_unique<GuestTexture>(ResourceType::Texture);
+        sprite->descriptorIndex = iTex;
+        sprite->texture = texture.get();
+        sprite->width = w;
+        sprite->height = h;
+        sprite->layout = RenderTextureLayout::SHADER_READ;
+        hudImages[k] = std::move(sprite);
+    }
+    g_textureDescriptorSet->setTexture(iTex, texture.get(), RenderTextureLayout::SHADER_READ);
+}
+
+void View::loadTextures(File &file, const char *label, const char *title)
+{
+    for (int i = file.n(); i >= 0; --i)
+    {
+        int w = 0, h = 0;
+        S k;
+        vector<unsigned> pix;
+        if (i)
+        {
+            k = file.text();
+            w = file.n();
+            h = file.n();
+            pix = file.many<unsigned>(w * h);
+            if (k == "mat_playscreen_en_005" && w == 256 && h == 16)
+            {
+                sonicGaugeLabel = pix;
+                if (!images.contains("mat_phoenix_name"))
+                {
+                    auto name = Phoenix::gaugeName(pix, w, h);
+                    uploadRGBA("mat_phoenix_name", name.w, name.h, name.pixels);
+                }
+            }
+        }
+        else
+        {
+            k = label;
+            pix = k == "mat_dragoon_name" ? Dragoon::gaugeLabel(sonicGaugeLabel, w, h)
+                                         : bossName(w, h, title);
+        }
+        uploadTexture(k,w,h,pix);
+    }
+}
+
 #include "titan_battle.inl"
 static void loadTerrain(File &file, Mesh &mask)
 {
@@ -710,6 +798,8 @@ static void loadTerrain(File &file, Mesh &mask)
 #include "titan_crosswind.inl"
 #include "titan_impacts.inl"
 #include "titan_boost.inl"
+#include "titan_player_effects.inl"
+#include "dragoon_scene.inl"
 static M stageView, stageProj;
 static float actorProjection = 1.f;
 struct StageRock
@@ -756,6 +846,7 @@ static M toStage()
 #include "titan_finale.inl"
 void drawScene(View &g, Battle &b, bool prepare)
 {
+    if (Egg::active) return;
     if(b.win>=EventStart && g.hasEnding)
     {
         drawFinale(g,b,prepare);
@@ -811,15 +902,8 @@ void drawScene(View &g, Battle &b, bool prepare)
     if (prepare)
         return;
 
-    const V actorCenter = pos + b.up * (.0018f * sinf(3.7f*t) * perspective);
-    const int tick=b.poseTick;
-    const int attack = clamp(tick/Rig::PunchFrames,0,2);
-    constexpr int shutterEnd=Rig::KickStart+Rig::SpinFrames+4;
-    const bool activeStroke = tick>0 && tick<shutterEnd &&
-        !b.releaseTicks && !b.swat && !b.stun && !b.special && !b.dead && !b.win && !b.retryFrame &&
-        b.t-b.trailStarts[attack] == tick-attack*Rig::PunchFrames;
-    const M *prior = activeStroke && !so.authored.empty() ? &so.authored[(tick-1)*so.N] : nullptr;
-    g.cover(so,g.playerMask,g.playerShape,prior,scale(perspective)*orientation*tr(actorCenter));
+    const V actorCenter = playerCenter(b, perspective);
+    const bool stroke = coverPlayer(g, b, perspective, orientation, actorCenter);
     g.cover(boss,g.bossMask,g.bindShape);
     g.draw(g.obstacleMask,XMMatrixIdentity(),12);
     // Also mask the native meteors before firing the volume through the field.
@@ -838,24 +922,9 @@ void drawScene(View &g, Battle &b, bool prepare)
             g.draw(g.rock, rock.world);
     }
     M cameraPlane(right, up, -forward, XMVectorSet(0,0,0,1));
-    const float studioUnit=.074f*perspective;
-    if (prior)
-    {
-        float depth=max(.001f,dot3(actorCenter-cam,forward));
-        float pixels=studioUnit*g.height/(2.f*depth*tanf(XMConvertToRadians(fov)*.5f));
-        g.renderAttackMotion(actorCenter,max(1.f,pixels),sat((shutterEnd-tick)/6.f));
-    }
-    // Gold R03. Keep the shield emitter for the core. Depth-test the flame
-    // tips just behind the animated torso, independent of camera distance.
-    if(b.gold>.001f && !b.arriving && !b.dead && !b.special && !b.win)
-    {
-        V torso=mix(so.pos("Hips"),so.pos("Spine1"),.73f);
-        float depth=max(.001f,dot3(torso-cam,forward));
-        float ratio=1.f+.23f*studioUnit/depth;
-        V anchor=cam+(torso-cam)*ratio;
-        g.draw(g.halo,scale(1.925f*studioUnit*ratio)*cameraPlane*tr(anchor),21,
-            XMVectorSet(float(b.t%Rig::ComboFrames)/Rig::ComboFrames,b.gold,1.5f,1));
-    }
+    if (stroke)
+        drawPlayerMotion(g, b.poseTick, actorCenter, cam, forward, perspective, fov);
+    drawReadyGold(g, b, cam, forward, cameraPlane, perspective);
     if (k == Laser && weight > 0)
     {
         float charge = ease(elapsed / max(1, b.duration - 10));
@@ -965,33 +1034,7 @@ void drawScene(View &g, Battle &b, bool prepare)
         }
     }
     drawPlayerBoost(g,b,perspective,cam,forward,cameraPlane);
-    if (b.dead >= 80)
-    {
-        // Use the native magma crown at surface contact. Fade it with the
-        // stage and let the original death clip continue below the rim.
-        V surface = XMVectorSetY(b.launchTo,-23.05f);
-        float age = float(b.dead-80);
-        float spread = ease(age/11.f);
-        float life = ease(age/4.f)*(1-ease((age-9)/14.f));
-        g.draw(g.splash,scale((.28f+1.78f*spread)/159.f)*rot(0,t,0)*tr(surface),7,
-               XMVectorSet(1,.74f,.29f,life));
-        g.draw(g.halo,scale(.57f+2.35f*spread)*cameraPlane*tr(surface),7,
-               XMVectorSet(1,.42f,.015f,life*.89f));
-    }
-    // Spin the common ring model outward during the native SSonic_damage clip.
-    if (b.stun && !b.repelled)
-    {
-        float u = (LaunchTicks - b.stun) / float(LaunchTicks);
-        for (int i = 0; i < 13; i++)
-        {
-            float a = i * 2.39996f, spread = (.26f + .037f * (i % 5)) * (1.48f * u - .48f * u * u);
-            V off = (right * cosf(a) + up * sinf(a)) * spread + up * (.31f * u - .53f * u * u) +
-                    forward * (.026f + .225f * u);
-            float size = .036f * ease(b.stun / 13.f) * ease(u * 12);
-            g.draw(g.ring, scale(size * perspective) * rot(.16f, a + u * 10, 0) * orientation *
-                   tr(pos + off * perspective), 6);
-        }
-    }
+    drawDamageEffects(g,b,orientation,cameraPlane,perspective);
     g.renderCrosswind(planCrosswind(b), orientation, cameraPlane, actorCenter, cam, forward, perspective);
     drawImpacts(g,b,cam,forward,cameraPlane,perspective,orientation);
 }
@@ -1013,8 +1056,24 @@ static std::atomic<bool> sharedGauge{false};
 static atomic<bool> blockPause{false};
 static atomic<bool> finishing{false};
 static atomic<std::uint64_t> resultFadeStart{0};
+static atomic<bool> dragoonAwaitingRank{false};
+bool DragoonPacing()
+{
+    return DragoonRoute::selected && (fighting || dragoonAwaitingRank || TitanOnResults());
+}
+
+// Only the completed, fully white Dragoon frame hands off on the next
+// update. Leave the director time for its synchronous Results setup.
+bool DragoonHandoff()
+{
+    return fighting && Egg::active && Egg::fight.phase==Dragoon::Phase::Clear;
+}
+#include "dragoon_runtime.inl"
+#include "phoenix_arcade.inl"
 static void hud(View &g, Battle &b)
 {
+    if (Egg::active)
+        return Egg::display(g,b);
     if(b.win>=EventStart && g.hasEnding)
     {
         const int n=b.win-EventStart;
@@ -1046,6 +1105,12 @@ static void hud(View &g, Battle &b)
 void Paint()
 {
     shieldWarmup = false;
+    if (PhoenixRoute::selected)
+    {
+        shieldUpdate = false;
+        PhoenixArcade::paint();
+        return;
+    }
     const bool updated = shieldUpdate.exchange(false);
     const bool shieldStage = !live && !App::s_isLoading && ArcadeMusic::soloGaia.load() &&
         ArcadeMusic::superGaia.load() && !TitanOnResults() && !leaving && !resultFadeStart;
@@ -1065,7 +1130,7 @@ void Paint()
             current = new View;
         if (current->ready)
         {
-            if (shieldFrames)
+            if (shieldFrames && !DragoonRoute::selected)
             {
                 // Pair the entrance with the slide of the native player meter.
                 shieldSlide = sat(shieldSlide + min(.05f, ImGui::GetIO().DeltaTime)*2.5f);
@@ -1084,8 +1149,20 @@ void Paint()
     {
         // The guest takes control under white. Use elapsed time for the
         // reveal so it lasts just as long at 30, 60 and 120 Hz.
-        if (const auto start = resultFadeStart.load(); start && current)
+        if (auto start = resultFadeStart.load(); start && current)
         {
+            // Hold white until SoloTitanState consumes Cleared. The director
+            // starts the real rank screen on its own update, even at low FPS.
+            if (dragoonAwaitingRank)
+            {
+                if (!TitanOnResults() && DragoonRoute::selected && !App::s_isLoading)
+                {
+                    current->box(0,0,1280,720,0xffffff);
+                    return;
+                }
+                dragoonAwaitingRank = false;
+                resultFadeStart = start = titanMillis();
+            }
             float age = float(titanMillis() - start) * .001f;
             if (age < 1.25f)
                 current->box(0,0,1280,720,0xffffff,1.f-ease((age-.42f)/.83f));
@@ -1112,6 +1189,28 @@ void Paint()
 // first CSD batch. Native pause tint and prompts then cover every entity.
 void BeforeHUD()
 {
+    if (PhoenixRoute::selected)
+    {
+        PhoenixArcade::resolveStroke();
+        return;
+    }
+    if (Egg::active)
+    {
+        if (!live || failed || !g_swapChainValid || !Egg::scene.effectsPending) return;
+        try
+        {
+            AddBarrier(g_backBuffer, RenderTextureLayout::COLOR_WRITE);
+            FlushBarriers();
+            Egg::scene.finishPlayerEffects(*current,Egg::fight);
+            g_dirtyStates=DirtyStates(true);
+        }
+        catch (const std::exception &e)
+        {
+            LOGFN("Egg Dragoon player effects error {}",e.what());
+            failed=true;
+        }
+        return;
+    }
     if (!live || failed || !prepared || composited || !g_swapChainValid)
         return;
     try
@@ -1131,18 +1230,27 @@ void BeforeHUD()
 }
 void Render()
 {
+    if (PhoenixRoute::selected)
+    {
+        PhoenixArcade::resolveStroke();
+        return;
+    }
     if ((!live && !shieldWarmup) || failed || !g_swapChainValid)
         return;
     try
     {
         if (!current->ready)
             current->init();
-        if (live && !composited && !menu)
+        if (!Egg::scene.ready && ((live && Egg::active) || (shieldWarmup && DragoonRoute::selected)))
+            Egg::scene.open(*current);
+        if (live && !Egg::active && !composited && !menu)
         {
             ++current->serial;
             drawScene(*current, *live, false);
         }
-        prepared = composited = false;
+        if (live && Egg::active && Egg::scene.effectsPending)
+            Egg::scene.finishPlayerEffects(*current,Egg::fight);
+        Egg::pendingWorld = prepared = composited = false;
         g_dirtyStates.renderTargetAndDepthStencil = true;
     }
     catch (const std::exception &e)
@@ -1219,17 +1327,137 @@ void Restore()
         changed = false;
     }
 }
+// Resolve the original skinned hip before either arena replaces the guest pose.
+static void locateEmitter(Rig &rig, const auto &joints, V actor, M guestView, const auto &get)
+{
+    auto row = [&](int n) {
+        return XMVectorSet(get(4*n),get(4*n+1),get(4*n+2),get(4*n+3));
+    };
+    M guestWorld(row(8),row(9),row(10),row(11));
+    int k = 28;
+    for (auto j : joints)
+    {
+        if (j == 2)
+        {
+            M posed = XMMatrixTranspose(M(row(k),row(k+1),row(k+2),XMVectorSet(0,0,0,1)));
+            V local = (XMMatrixInverse(nullptr,rig.inv[j]) * posed).r[3];
+            V pivot = XMVector3TransformNormal(local,guestWorld * guestView);
+            float orbit = ease((-XMVectorGetZ(actor)-7.f)/6.f);
+            emitterScale = 1.f/(1.f + orbit);
+            V anchor = XMVectorSetW(actor,0) + pivot * (1.05f + .95f*orbit);
+            nativeEmitterWorld = XMVector3TransformCoord(anchor, XMMatrixInverse(nullptr,guestView));
+            hasNativeEmitter = true;
+            break;
+        }
+        k += 3;
+    }
+}
+
+static bool lavaCinders(const uint8_t *vertices, unsigned count)
+{
+    return count >= 192 && vertices[21] >= 120 && vertices[22] * 3 < vertices[21] &&
+           vertices[22] * 7 > vertices[21] && vertices[23] * 3 < vertices[22] && vertices[23] > 0;
+}
+
+static M emitterView(M guestView, V center, V anchor, float spread, float glide, float t, float fovScale)
+{
+    float wobble = .033f * sinf(t * 7.f + fovScale);
+    return guestView * tr(-center) * scale(spread) * rot(0, 0, glide * wobble) * tr(anchor);
+}
+
+static float emitterRadius(float t, float boost, int dead, float size)
+{
+    float radius = 1.f + .043f * sinf(t * 8.7f) + .07f * boost;
+    radius *= size;
+    if (dead)
+    {
+        radius *= 1.f - ease((dead - 1.f) / 16.f);
+        if (radius < .11f)
+            return 0;
+    }
+    return radius;
+}
+
+static float emitterRadius(const Battle &b, float projection)
+{
+    return emitterRadius(b.t/60.f,b.boost,0,projection*(1.f-.1667f*b.burstPull()));
+}
 bool Bind(unsigned count, const uint8_t *vertices, unsigned stride, unsigned verticesInBatch)
 {
-    const bool ranking = !fighting && TitanOnResults();
-    if ((!fighting && !ranking) || !current || !current->ready || failed)
-        return false;
+    const bool phoenix = PhoenixArcade::visible() && PhoenixArcade::ready && !PhoenixArcade::renderError;
     auto get = [](int j) { return std::bit_cast<float>(ByteSwap32(g_vertexShaderConstants[j])); };
-    if (fabsf(get(11) + 1) > .001f || fabsf(get(15)) > .001f || get(5) < .5f || get(5) > 5.f)
+    auto perspective = [&] {
+        return fabsf(get(11) + 1) <= .001f && fabsf(get(15)) <= .001f && get(5) >= .5f && get(5) <= 5.f;
+    };
+    // The host archive can issue a perspective frame before step() has
+    // finished loading the Phoenix bank. Leave loading and CSD draws alone.
+    if (PhoenixRoute::selected && !phoenix)
+        return PhoenixRoute::awaitingScene && ArcadeMusic::superGaia.load() && perspective();
+    const bool ranking = !fighting && TitanOnResults();
+    if ((!fighting && !ranking && !phoenix) || !current || !current->ready || failed || !perspective())
         return false;
     M guestView{};
     for (int i = 0; i < 4; i++)
         guestView.r[i] = XMVectorSet(get(16 + 4 * i), get(17 + 4 * i), get(18 + 4 * i), get(19 + 4 * i));
+    const bool dragoon=fighting && Egg::active && !Egg::drawingPlayer;
+    if (dragoon && (count || !vertices || stride!=28 || verticesInBatch<4 ||
+                    !composited || !Egg::stageTarget()))
+        return Egg::queueWorld();
+    static std::uint64_t waitingUntil = 0;
+    if (!ranking)
+        waitingUntil = 0;
+    auto put = [](int n, M m, int rows = 4) {
+        uint32_t a[16];
+        memcpy(a, &m, 64);
+        for (int i = 0; i < rows * 4; i++)
+            g_vertexShaderConstants[4 * n + i] = ByteSwap32(a[i]);
+    };
+    if (phoenix && !PhoenixArcade::drawingPlayer)
+    {
+        // Preserve just the original Super Sonic particles. These packets
+        // follow the opaque pass and carry their own blend state and textures.
+        auto &stage = *PhoenixArcade::runtime;
+        if (!count && composited && stage.emitterSize > 0 && hasNativeEmitter &&
+            vertices && stride == 28 && verticesInBatch >= 4 &&
+            Phoenix::playerAuraBatch(verticesInBatch, vertices[21], vertices[22], vertices[23]) &&
+            PhoenixArcade::stageTarget() && g_pipelineState.colorWriteEnable &&
+            !lavaCinders(vertices, verticesInBatch))
+        {
+            auto point = [&](unsigned i) {
+                auto component = [&](unsigned n) {
+                    uint32_t bits;
+                    memcpy(&bits, vertices + stride * i + 4 * n, sizeof(bits));
+                    return std::bit_cast<float>(ByteSwap32(bits));
+                };
+                return v(component(0), component(1), component(2));
+            };
+            V relative = XMVector3TransformCoord(point(0), guestView);
+            V anchor = XMVector3TransformCoord(nativeEmitterWorld, guestView);
+            if (length3(relative - anchor) * emitterScale < 2.65f)
+            {
+                V center = v();
+                for (unsigned i = 0; i < verticesInBatch; ++i)
+                    center += point(i);
+                center = XMVector3TransformCoord(center / float(verticesInBatch), guestView);
+                M view = emitterView(guestView, center, stage.emitterChest, stage.emitterSize * emitterScale,
+                                     1.f, stage.emitterTime, get(5));
+                memcpy(saved, g_vertexShaderConstants, sizeof(saved));
+                changed = true;
+                put(0, stage.projection);
+                put(4, view);
+                put(16, view);
+                g_dirtyStates.vertexShaderConstants = true;
+                return false;
+            }
+        }
+        if (!composited && PhoenixArcade::stageTarget() && g_pipelineState.zEnable &&
+            g_pipelineState.colorWriteEnable)
+            PhoenixArcade::pendingWorld = true;
+        // MaintainPlayer has already retained the native pose and material
+        // packets. Draw them once with the courtyard projection, including
+        // on Results. The game's 2D rank and UI passes remain independent.
+        return true;
+    }
     if (count == 0 && (!vertices || stride != 28 || verticesInBatch < 4))
         return false;
     // Only cull the attack strips in the inner volume. Ambient storm columns
@@ -1242,12 +1470,50 @@ bool Bind(unsigned count, const uint8_t *vertices, unsigned stride, unsigned ver
             (count!=327 || length3(XMVector3TransformCoord(origin,guestView))>95.f);
     }
     if (ranking && attackRemnant) return true;
-    auto put = [](int n, M m, int rows = 4) {
-        uint32_t a[16];
-        memcpy(a, &m, 64);
-        for (int i = 0; i < rows * 4; i++)
-            g_vertexShaderConstants[4 * n + i] = ByteSwap32(a[i]);
-    };
+    if (dragoon)
+    {
+        // The guest submits its world-space particles after the opaque
+        // resolve. Only the local emitter belongs to the new stage.
+        if (!hasNativeEmitter || Egg::fight.vanished() || Egg::fight.frozen() ||
+            Egg::fight.whiteout()>=1.f) return true;
+        // The local dot emitter submits 400–560 vertices at full density.
+        // Keep the ambient batch limit for everything else.
+        const bool dots=Egg::auraDots(vertices);
+        if ((verticesInBatch>240 && !dots) || Egg::hasRetainedAura()) return true;
+        auto pointAt=[&](unsigned i) {
+            uint32_t words[3];
+            memcpy(words,vertices+28*i,sizeof(words));
+            return v(std::bit_cast<float>(ByteSwap32(words[0])),
+                     std::bit_cast<float>(ByteSwap32(words[1])),
+                     std::bit_cast<float>(ByteSwap32(words[2])));
+        };
+        if (int(vertices[23])>int(vertices[21])+28 ||
+            length3(pointAt(0)-nativeEmitterWorld)*emitterScale>=2.65f) return true;
+        const auto &scene=Egg::scene;
+        const auto &hero=scene.hero;
+        const auto &cam=scene.camera;
+        const float projection=Egg::SceneScale*.049f;
+        float radius=emitterRadius(hero,projection);
+        if (hero.dead)
+        {
+            radius*=1.f-ease((hero.dead-1.f)/16.f);
+            if (radius<.11f*projection) return true;
+        }
+        V center=v();
+        for(unsigned i=0;i<verticesInBatch;++i) center+=pointAt(i);
+        center=XMVector3TransformCoord(center/float(verticesInBatch),guestView);
+        V torso=mix(current->sonic.pos("Hips"),current->sonic.pos("Spine1"),.73f);
+        V anchor=XMVector3TransformCoord(torso,XMMatrixLookAtRH(cam.eye,cam.focus,cam.up));
+        M view=emitterView(guestView,center,anchor,radius*emitterScale,1.f,hero.t/60.f,get(5));
+        Egg::retainAura(vertices,verticesInBatch);
+        memcpy(saved,g_vertexShaderConstants,sizeof(saved));
+        changed=true;
+        put(0,cam.projection);
+        put(4,view);
+        put(16,view);
+        g_dirtyStates.vertexShaderConstants=true;
+        return false;
+    }
     // The skinned stage shaders also use eye position and direction in c178
     // and c179 for their rim lighting. Leaving the shield camera there makes
     // a rear approach light up the entire boss. Preserve the material flags.
@@ -1275,13 +1541,90 @@ bool Bind(unsigned count, const uint8_t *vertices, unsigned stride, unsigned ver
             pixelViewChanged = true;
         }
     };
-    static std::uint64_t waitingUntil = 0;
-    if (!ranking)
-        waitingUntil = 0;
+    if (Egg::drawingPlayer)
+    {
+        // The translated Super Sonic vertex shader applies reverse Z.
+        // The stage uses a reversed projection only for its own shaders.
+        const auto &cam=Egg::scene.camera;
+        const M view=XMMatrixLookAtRH(cam.eye,cam.focus,cam.up);
+        const V root=current->sonic.pos("Hips");
+        M basis=XMMatrixInverse(nullptr,view);
+        basis.r[3]=XMVectorSet(0,0,0,1);
+        memcpy(saved,g_vertexShaderConstants,sizeof(saved));
+        changed=true;
+        put(0,cam.projection);
+        put(4,view);
+        put(8,tr(root));
+        put(12,basis);
+        put(16,view);
+        put(20,tr(root));
+        auto bindPose=[&](Rig &rig, auto &joints, bool boss) {
+            if (boss) return;
+            int row=28;
+            for (unsigned j : joints)
+            {
+                put(row,XMMatrixTranspose(rig.inv[j]*rig.world[j]*tr(-root)),3);
+                row+=3;
+            }
+            if (row<=178) cameraLighting(view);
+        };
+        switch (count)
+        {
+#include "titan_parts.h"
+        }
+        g_dirtyStates.vertexShaderConstants=true;
+        return false;
+    }
+    if (PhoenixArcade::drawingPlayer)
+    {
+        auto &stage=*PhoenixArcade::runtime;
+        memcpy(saved,g_vertexShaderConstants,sizeof(saved));
+        changed=true;
+        if (count == 2824 && !PhoenixArcade::holdResults)
+        {
+            auto bindPose = [&](Rig &rig, auto &joints, bool boss) {
+                if (!boss)
+                    locateEmitter(rig, joints, XMVector3TransformCoord(v(get(44),get(45),get(46)),guestView),
+                                  guestView, get);
+            };
+            switch (count)
+            {
+#include "titan_parts.h"
+            }
+        }
+        M inv=XMMatrixInverse(nullptr,stage.camera);
+        inv.r[3]=XMVectorSet(0,0,0,1);
+        put(0,stage.projection);
+        put(4,stage.camera);
+        put(8,tr(stage.player));
+        put(12,inv);
+        put(16,stage.camera);
+        put(20,tr(stage.player));
+        auto bindPose=[&](Rig &rig,auto &joints,bool boss){
+            if (boss) return;
+            int row=28;
+            for (unsigned joint : joints)
+            {
+                put(row,XMMatrixTranspose(rig.inv[joint]*rig.world[joint]*tr(-stage.player)),3);
+                row+=3;
+            }
+            if (row<=178)cameraLighting(stage.camera);
+        };
+        switch (count)
+        {
+#include "titan_parts.h"
+        }
+        g_dirtyStates.vertexShaderConstants=true;
+        return false;
+    }
     if (ranking)
     {
-        // Retain terrain, sky and the native Results UI. The shield director's
-        // actors and combat particles must not be revealed again by the fade.
+        // Keep the host Results actor and CSD. The shield director's
+        // terrain must not appear behind the player on the Dragoon route.
+        const bool rankArena=DragoonRoute::selected && DragoonRoute::clearTicks>=0 &&
+                             Egg::scene.ready && Egg::stageTarget();
+        if (rankArena && g_pipelineState.zEnable && g_pipelineState.colorWriteEnable)
+            Egg::pendingRank=true;
         switch (count)
         {
         case 0: case 8984: case 1456: case 315: case 934:
@@ -1301,7 +1644,7 @@ bool Bind(unsigned count, const uint8_t *vertices, unsigned stride, unsigned ver
         {
 #include "titan_parts.h"
         }
-        if (hidden)
+        if (hidden || (rankArena && !player))
             return true;
 
         // A shield hit can leave the idle pose blinking under the white
@@ -1426,9 +1769,7 @@ bool Bind(unsigned count, const uint8_t *vertices, unsigned stride, unsigned ver
         // The airborne lava flecks are large moving orange quad streams.
         // Their first vertex can cross either the near-effect cutoff or the
         // barrier volume. Preserve the native motion in camera-relative space.
-        const bool cinders = verticesInBatch>=192 && vertices[21]>=120 &&
-            vertices[22]*3<vertices[21] && vertices[22]*7>vertices[21] &&
-            vertices[23]*3<vertices[22] && vertices[23]>0;
+        const bool cinders = lavaCinders(vertices, verticesInBatch);
         if (cinders)
             view=guestView;
         else if (charge)
@@ -1447,16 +1788,8 @@ bool Bind(unsigned count, const uint8_t *vertices, unsigned stride, unsigned ver
             V torso = mix(current->sonic.pos("Hips"), current->sonic.pos("Spine1"), .73f);
             V here = XMVector3TransformCoord(XMVector3TransformCoord(torso, toStage()), stageView);
             float t = live->t / 60.f;
-            float wobble = .033f * sinf(t * 7.f + get(5));
-            float radius =
-                1.f + .043f * sinf(t * 8.7f) + .07f * live->boost;
-            radius *= actorProjection * (1.f - .1667f * live->burstPull());
-            if (live->dead)
-            {
-                radius *= 1.f - ease((live->dead-1.f)/16.f);
-                if (radius < .11f)
-                    return true;
-            }
+            float radius = emitterRadius(t, live->boost, live->dead, actorProjection * (1.f - .1667f * live->burstPull()));
+            if (!radius) return true;
             // On tick zero this is the unmodified guest matrix. The large
             // peripheral batches gather at the chest before retiring. Retain
             // actual depth and aim as well as the native particle distribution.
@@ -1469,7 +1802,7 @@ bool Bind(unsigned count, const uint8_t *vertices, unsigned stride, unsigned ver
             const float pose = handoffPose(*live);
             V pivot = chestValid ? renderedChest : mix(nativeAnchor,here,pose);
             V anchor = pivot + (center-nativeAnchor)*(1.f-pose);
-            view=guestView*tr(-center)*scale(spread)*rot(0,0,glide*wobble)*tr(anchor);
+            view=emitterView(guestView,center,anchor,spread,glide,t,get(5));
         }
         else if (length3(relative) < 180.f)
         {
@@ -1526,27 +1859,7 @@ bool Bind(unsigned count, const uint8_t *vertices, unsigned stride, unsigned ver
             // before we replace it with the free-flight pose.
             if (count == 2824)
             {
-                auto row = [&](int n) {
-                    return XMVectorSet(get(4*n),get(4*n+1),get(4*n+2),get(4*n+3));
-                };
-                M guestWorld(row(8),row(9),row(10),row(11));
-                int k = 28;
-                for (auto j : joints)
-                {
-                    if (j == 2)
-                    {
-                        M posed = XMMatrixTranspose(M(row(k),row(k+1),row(k+2),XMVectorSet(0,0,0,1)));
-                        V local = (XMMatrixInverse(nullptr,rig.inv[j]) * posed).r[3];
-                        V pivot = XMVector3TransformNormal(local,guestWorld * guestView);
-                        float orbit = ease((-XMVectorGetZ(actor)-7.f)/6.f);
-                        emitterScale = 1.f/(1.f + orbit);
-                        V anchor = XMVectorSetW(actor,0) + pivot * (1.05f + .95f*orbit);
-                        nativeEmitterWorld = XMVector3TransformCoord(anchor, XMMatrixInverse(nullptr,guestView));
-                        hasNativeEmitter = true;
-                        break;
-                    }
-                    k += 3;
-                }
+                locateEmitter(rig, joints, actor, guestView, get);
             }
         }
         V origin = boss ? v(0, 0, -1000) : XMVector3TransformCoord(event ? current->sonic.pos("Hips") : live->pos, toStage());
@@ -1748,6 +2061,8 @@ bool Bind(unsigned count, const uint8_t *vertices, unsigned stride, unsigned ver
     return false;
 }
 #include "titan_actor.inl"
+#include "dragoon_stage.inl"
+#include "phoenix_stage.inl"
 } // namespace TitanNative
 bool TitanFadeActive() { return TitanNative::blockPause.load(); }
 bool TitanFinishing() { return TitanNative::finishing.load(); }
@@ -1824,10 +2139,15 @@ bool StepBattle(bool start, unsigned (*poll)(float *, float *, float *, float *)
     using Clock = chrono::steady_clock;
     static Clock::time_point last;
     static double acc = 0;
+#ifdef _WIN32
+    static bool firstDragoonFrame = false;
+#endif
     static unsigned old = 0, taps = 0;
     if (!start && !fighting)
         return false;
     g_readyForCommands.wait(false);
+    if (PhoenixRoute::selected || PhoenixArcade::active)
+        return PhoenixArcade::step(start, poll, volume);
     if (start)
     {
         if (!current)
@@ -1845,29 +2165,41 @@ bool StepBattle(bool start, unsigned (*poll)(float *, float *, float *, float *)
                 poseBoss(current->boss, state);
         };
         b.reset(*audio);
-        audio->play("collapse", .38f);
+        Egg::active = DragoonRoute::selected;
+#ifdef _WIN32
+        firstDragoonFrame = Egg::active && Config::FPS == 60;
+#endif
+        if (Egg::active)
+            Egg::start(b, *audio);
+        else
+            audio->play("collapse", .38f);
         last = Clock::now();
         old = taps = 0;
         acc = 0;
         menu = false;
         leaving = abandon = false;
         resultFadeStart = 0;
+        dragoonAwaitingRank = false;
         blockPause = false;
         finishing = false;
         b.shieldHP = shieldGaugeBeforeEntry.exchange(100.f);
-        gauge = b.shieldHP;
+        gauge = Egg::active ? 100.f : b.shieldHP;
         retryRequested = false;
         log << "shield gauge " << b.shieldHP << endl;
         sharedGauge = false;
         hasNativeEmitter = chestValid = false;
         emitterScale = 1;
-        paused = prepared = composited = failed = false;
+        Egg::pendingRank = false;
+        Egg::rankEpoch = 0;
+        Egg::rankTarget = nullptr;
+        Egg::pendingWorld = paused = prepared = composited = failed = false;
         live = &b;
         fighting = true;
     }
     const int releaseAt = current->hasEnding ? WinRelease : EventStart;
     if (b.win > releaseAt || failed || abandon)
     {
+        dragoonAwaitingRank = Egg::active && b.win && !failed && !abandon;
         resultFadeStart = b.win ? titanMillis() : 0;
         blockPause = false;
         finishing = false;
@@ -1878,6 +2210,7 @@ bool StepBattle(bool start, unsigned (*poll)(float *, float *, float *, float *)
         menu = false;
         live = nullptr;
         fighting = false;
+        Egg::active = false;
         audio->clear();
         log << titanMillis() << " live end " << !failed << endl;
         log.close();
@@ -1904,24 +2237,44 @@ bool StepBattle(bool start, unsigned (*poll)(float *, float *, float *, float *)
     if (paused)
         taps = 0;
     auto now = Clock::now();
-    acc += min(.1, chrono::duration<double>(now - last).count());
+    const double elapsed = min(.1, chrono::duration<double>(now - last).count());
+    acc += elapsed;
     last = now;
     // Wait for the shield camera transform before consuming any combat inputs.
-    if (paused || b.approach == 0)
+    if (paused || b.approach == 0 || (Egg::active && !Egg::scene.ready))
     {
         taps = 0;
         acc = 0;
     }
+#ifdef _WIN32
+    // The opening update includes setup and runs before the first swap.
+    // Once the camera is ready, give the first visible pose its one period
+    // at the 60 Hz cap. Subsequent updates use the elapsed clock unchanged.
+    else if (firstDragoonFrame && !start)
+    {
+        firstDragoonFrame = false;
+        acc = Dragoon::StepWindow::Tick;
+    }
+#endif
     // Retain ordered press edges across polls faster than the 60 Hz
     // simulation. Holding a button still produces just one strike.
     if (taps & 3)
     {
-        b.recordStrikes(buttons, taps);
+        if (Egg::active)
+            Egg::fight.record(taps);
+        else
+            b.recordStrikes(buttons, taps);
         taps &= ~3u;
     }
-    while (acc >= 1. / 60)
+    const Dragoon::StepWindow window(Egg::active ? elapsed : 0.);
+    double due = window.first();
+    while (acc >= due)
     {
-        b.advance(*audio, buttons, taps, x, y, rx, ry);
+        due = window.next();
+        if (Egg::active)
+            Egg::advance(b,*audio,{buttons,taps,x,y,rx,ry},releaseAt);
+        else
+            b.advance(*audio, buttons, taps, x, y, rx, ry);
         if (b.win==EventStart && current->hasEnding)
         {
             audio->trigger(current->endingSound,.72f,0.f,false);
@@ -1933,8 +2286,15 @@ bool StepBattle(bool start, unsigned (*poll)(float *, float *, float *, float *)
         taps = 0;
         if (!b.boosting || b.stun || b.dead || b.retryFrame || b.win || b.special)
             audio->endBoost();
-        acc -= 1. / 60;
-        if (b.t % 120 == 0 && !b.retryFrame && !b.dead && !b.freeze && !b.win)
+        acc -= Dragoon::StepWindow::Tick;
+        if (Egg::active && b.win)
+        {
+            // A late frame can contain more than one 60 Hz tick. Do not
+            // tick a cleared stage or post the handoff again during catch-up.
+            acc=0;
+            break;
+        }
+        if (!Egg::active && b.t % 120 == 0 && !b.retryFrame && !b.dead && !b.freeze && !b.win)
             log << titanMillis() << " t " << b.t << " hp " << b.hp << " boss " << b.boss << " kind "
                 << b.kind << " range " << b.z << " contact " << b.contacts << "/" << b.swings << endl;
     }
@@ -1942,7 +2302,7 @@ bool StepBattle(bool start, unsigned (*poll)(float *, float *, float *, float *)
     finishing = !b.boss;
     blockPause = b.retryFrame || b.dead || !b.boss;
     if (!paused)
-        gauge = b.retryFrame >= ResetOut ? 100.f : b.healthDisplay(gauge.load());
+        gauge = b.retryFrame >= ResetOut ? 100.f : Egg::active ? float(Egg::fight.health) : b.healthDisplay(gauge.load());
     sharedGauge = current->ready && current->hudImages.contains("mat_playscreen_en_005");
     audio->level = volume;
     audio->suspended = paused;
@@ -1952,9 +2312,16 @@ bool StepBattle(bool start, unsigned (*poll)(float *, float *, float *, float *)
 void MixTitanAudio(float *buffer, unsigned frames, unsigned channels)
 {
     using namespace TitanNative;
+    if (PhoenixArcade::active && !menu && !leaving)
+    {
+        PhoenixArcade::runtime->audio.mix(buffer, frames, channels);
+        return;
+    }
     const bool playClips = fighting.load() && !menu.load() && !stageAudio.suspended.load();
     if (playClips || ArcadeMusic::superGaia.load() || TitanOnResults())
         stageAudio.mix(buffer, frames, channels, stageAudio.level.load(), playClips);
+    if (PhoenixArcade::holdResults)
+        PhoenixArcade::runtime->audio.fadeInResults(buffer, frames, channels);
 }
 
 bool TitanLiveActive()

@@ -90,11 +90,29 @@ jobs:
             "$GITHUB_WORKSPACE/tests/arcade_music_test.cpp" \
             -o "$RUNNER_TEMP/arcade-music-test"
           "$RUNNER_TEMP/arcade-music-test"
+          for test in dragoon_fight dragoon_route dragoon_label; do
+            clang++ -std=c++20 -Wall -Wextra -Werror \
+              -I "$RUNNER_TEMP/UnleashedRecomp/UnleashedRecomp/gpu" \
+              -I "$RUNNER_TEMP/UnleashedRecomp/UnleashedRecomp/patches" \
+              "$GITHUB_WORKSPACE/tests/${test}_test.cpp" -o "$RUNNER_TEMP/$test"
+            "$RUNNER_TEMP/$test"
+          done
           clang++ -std=c++20 -Wall -Wextra -Werror -pthread \
             -I "$RUNNER_TEMP/UnleashedRecomp/UnleashedRecomp/gpu" \
             "$GITHUB_WORKSPACE/tests/titan_voice_test.cpp" \
             -o "$RUNNER_TEMP/titan-voice-test"
           "$RUNNER_TEMP/titan-voice-test"
+
+      - name: Test Phoenix combat, stage routing and audio policy
+        run: |
+          set -euo pipefail
+          for test in phoenix_test phoenix_assets_test; do
+            clang++ -std=c++20 -Wall -Wextra -Werror -pthread -UNDEBUG \
+              -I "$RUNNER_TEMP/UnleashedRecomp/UnleashedRecomp/gpu" \
+              -I "$RUNNER_TEMP/UnleashedRecomp/UnleashedRecomp/patches" \
+              "$GITHUB_WORKSPACE/tests/$test.cpp" -o "$RUNNER_TEMP/$test"
+            "$RUNNER_TEMP/$test"
+          done
 
       - name: Compile and verify unsigned device IPA
         shell: bash
@@ -142,6 +160,11 @@ jobs:
               executable = archive.read(prefix + "Sonic Unleashed")
               markers = (
                   b"SoloGaia/Finale.bin",
+                  b"Phoenix.bin",
+                  b"GoToChinaBoss",
+                  b"SoloGaia/Dragoon/Scene.bin",
+                  b"SoloGaia/Dragoon/Audio.bin",
+                  b"GoToEggManLandBoss",
                   b"SoloGaia/Titan.bin",
                   b"ja/triangle_growl",
                   b"M8_11_1 begin",

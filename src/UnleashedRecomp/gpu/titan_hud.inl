@@ -1,9 +1,8 @@
 // 720p CSD coordinates. The label has a two-pixel black keyline and twelve
 // rows of metallic type, with the same stroke widths as mat_playscreen_en_005.
 // P/E/R/C/I use the shield glyph spans. Complete the missing letters on that grid.
-static vector<unsigned> bossName(int &w, int &h)
+static vector<unsigned> bossName(int &w, int &h, const string &title = "PERFECT DARK GAIA")
 {
-    const string title = "PERFECT DARK GAIA";
     auto advance = [](char c)
     {
         return c == ' '                                                   ? 7
@@ -107,6 +106,20 @@ static vector<unsigned> bossName(int &w, int &h)
                         bar(4, 8);
                     break;
                 }
+                case 'O':
+                    if (top || base)
+                        bar(y == 0 || y == 11 ? 2 : 0, y == 0 || y == 11 ? 13 : 15);
+                    else
+                    {
+                        bar(0, 4);
+                        bar(11, 15);
+                    }
+                    break;
+                case 'N':
+                    bar(0, 3);
+                    bar(12, 15);
+                    bar(y, y + 4);
+                    break;
                 case 'I':
                     bar(0, 4);
                     break;
@@ -134,7 +147,8 @@ static vector<unsigned> bossName(int &w, int &h)
         }
     return p;
 }
-void shieldGauge(bool player, float health, int maxHealth, const char *label, float slide=0.f)
+void shieldGauge(bool player, float health, int maxHealth, const char *label, float slide=0.f,
+                 float fromBottom=137.f, bool narrowTip=false)
 {
     const string a = "mat_playscreen_902";
     auto size = ImGui::GetIO().DisplaySize;
@@ -146,7 +160,7 @@ void shieldGauge(bool player, float health, int maxHealth, const char *label, fl
         return;
     float margin = Config::UIAlignmentMode == EUIAlignmentMode::Centre ? max(0.f, g_aspectRatioOffsetX) : 0.f;
     float x0 = roundf(player ? margin + 110.f * s : size.x - (margin + 572.f * s) * (1.f-slide));
-    float y0 = roundf(player ? size.y - 137.f * s : 54.f * s);
+    float y0 = roundf(player ? size.y - fromBottom * s : 54.f * s);
     auto point = [&](float x, float y) { return ImVec2(x0 + x * s, y0 + y * s); };
     auto screen = [&](float x, float y) { return ImVec2(x0 + roundf(x * s), y0 + roundf(y * s)); };
     auto underlay = [&](float x, float y, float w, float h, float opacity) {
@@ -168,12 +182,16 @@ void shieldGauge(bool player, float health, int maxHealth, const char *label, fl
         underlay(l, top, r - l, 1, .42f);
         if (!health || i == 0 || i == 11)
             continue;
-        float span = max(7.f, 475.f * health / float(maxHealth));
+        // The last barrage removes about one UI pixel per jab. Contract
+        // its end caps instead of pinning the gauge at seven pixels.
+        float span = 475.f * health / float(maxHealth);
+        if (!narrowTip) span = max(7.f,span);
         int red = min(255, 79 + 32 * i);
         // One coverage pixel on either side of the rounded caps stays under the rim.
         int insetPixels[10] = {4, 2, 2, 1, 1, 1, 1, 2, 2, 4};
         float edgeAlpha[10] = {.45f, .29f, .91f, .17f, .39f, .42f, .23f, .89f, .45f, .55f};
         float round = float(insetPixels[i - 1]);
+        if (narrowTip) round *= min(1.f,span/10.f);
         l = 22 + round;
         r = 22 + span - round;
         if (r <= l)

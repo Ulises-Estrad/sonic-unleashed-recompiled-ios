@@ -1,8 +1,8 @@
 diff --git a/plume_metal.cpp b/plume_metal.cpp
+index 2abe67c..b746a44 100644
 --- a/plume_metal.cpp
 +++ b/plume_metal.cpp
-@@ -15,9 +15,18 @@
- #include <CoreFoundation/CoreFoundation.h>
+@@ -16,7 +16,16 @@
  
  #include <algorithm>
 +#include <chrono>
@@ -19,9 +19,7 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
 +#include "plume_pipeline_cache_policy.h"
  
  extern "C" {
-     void *objc_autoreleasePoolPush(void);
-@@ -25,6 +34,333 @@
- }
+@@ -26,4 +35,331 @@ extern "C" {
  
  namespace plume {
 +    struct MetalAutoreleasePool {
@@ -353,13 +351,9 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
 +
      // MARK: - Constants
  
-     static constexpr size_t MAX_DRAWABLES = 3;
-@@ -41,6 +377,33 @@
+@@ -44,4 +380,31 @@ namespace plume {
+     }
  
-     constexpr uint64_t alignUp(uint64_t n, uint64_t alignment = 16) {
-         return (n + alignment - 1) & ~(alignment - 1);
-+    }
-+
 +    // Preserve the descriptor's original defaults exactly. In particular, this
 +    // is not one of the depth/stencil-writing clear states used below.
 +    static MTL::DepthStencilState* createColorClearDepthState(MTL::Device* device) {
@@ -385,11 +379,11 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
 +            state->release();
 +            performance::count(performance::clearDepthStateReleases);
 +        }
-     }
- 
++    }
++
      uint64_t createClearPipelineKey(MTL::RenderPipelineDescriptor *pipelineDesc, bool depthWriteEnabled, bool stencilWriteEnabled) {
-@@ -967,24 +1330,6 @@
-         }
+         auto colorFormat = [&](uint32_t index) {
+@@ -968,22 +1331,4 @@ namespace plume {
      }
  
 -    // This structure should be used to wrap any public APIs, constructors or
@@ -412,27 +406,21 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
 -
      // MARK: - Helper Structures
  
-     MetalDescriptorSetLayout::MetalDescriptorSetLayout(MetalDevice *device, const RenderDescriptorSetDesc &desc) {
-@@ -1456,7 +1801,7 @@
- 
+@@ -1457,5 +1802,5 @@ namespace plume {
          // State variables, initialized here to be reused in encoder re-binding
          NS::Error *error = nullptr;
 -        state.pipelineState = device->mtl->newComputePipelineState(descriptor, MTL::PipelineOptionNone, nullptr, &error);
 +        state.pipelineState = device->createCachedComputePipeline(descriptor, &error);
          state.threadGroupSizeX = desc.threadGroupSizeX;
          state.threadGroupSizeY = desc.threadGroupSizeY;
-         state.threadGroupSizeZ = desc.threadGroupSizeZ;
-@@ -1604,7 +1949,7 @@
-         state.cullMode = mapCullMode(desc.cullMode);
+@@ -1605,5 +1950,5 @@ namespace plume {
          state.depthClipMode = (desc.depthClipEnabled) ? MTL::DepthClipModeClip : MTL::DepthClipModeClamp;
          state.winding = mapFrontFace(desc.frontFace);
 -        state.renderPipelineState = device->mtl->newRenderPipelineState(descriptor, &error);
 +        state.renderPipelineState = device->createCachedRenderPipeline(descriptor, &error);
          state.primitiveType = mapPrimitiveType(desc.primitiveTopology);
          state.stencilReference = desc.stencilEnabled ? desc.stencilReference : 0;
- 
-@@ -1619,6 +1964,14 @@
- 
+@@ -1620,4 +1965,12 @@ namespace plume {
          if (error != nullptr) {
              fprintf(stderr, "MTLDevice newRenderPipelineState: failed with error %s.\n", error->localizedDescription()->utf8String());
 +            fprintf(stderr, "METAL-PIPELINE vertex=%s\n",
@@ -445,27 +433,21 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
 +            }
              return;
          }
- 
-@@ -1974,6 +2327,8 @@
-             lastPresentedIdCondVar.notify_all();
+@@ -1975,4 +2328,6 @@ namespace plume {
          });
  
 +        performance::count(performance::presentCommandBufferCommits);
 +        performance::count(performance::commandBufferCommits);
          presentBuffer->commit();
  
-         return true;
-@@ -2055,6 +2410,8 @@
-         const MetalCommandSemaphore *interfaceSemaphore = static_cast<MetalCommandSemaphore *>(signalSemaphore);
+@@ -2056,4 +2411,6 @@ namespace plume {
          acquireBuffer->enqueue();
          acquireBuffer->encodeSignalEvent(interfaceSemaphore->mtl, interfaceSemaphore->mtlEventValue);
 +        performance::count(performance::acquireCommandBufferCommits);
 +        performance::count(performance::commandBufferCommits);
          acquireBuffer->commit();
  
-         CA::MetalDrawable *nextDrawable = layer->nextDrawable();
-@@ -2243,6 +2600,9 @@
-     MetalCommandList::~MetalCommandList() {
+@@ -2244,4 +2601,7 @@ namespace plume {
          MetalAutoreleasePool releasePool;
  
 +        // A list that was never committed still owns its temporary states.
@@ -473,17 +455,13 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
 +
          if (mtl != nullptr) {
              mtl->release();
-         }
-@@ -2258,6 +2618,7 @@
- 
+@@ -2259,4 +2619,5 @@ namespace plume {
      void MetalCommandList::begin() {
          assert(mtl == nullptr);
 +        assert(transientColorClearDepthStates.empty());
  
          MetalAutoreleasePool releasePool;
-         startedEncoding = false;
-@@ -2293,6 +2654,17 @@
-     }
+@@ -2294,4 +2655,15 @@ namespace plume {
  
      void MetalCommandList::commit() {
 +        if (!transientColorClearDepthStates.empty()) {
@@ -499,25 +477,19 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
 +        performance::count(performance::commandBufferCommits);
          mtl->commit();
          mtl->release();
-         mtl = nullptr;
-@@ -2782,6 +3154,7 @@
-         // For full framebuffer clears, use the more efficient load action clear
+@@ -2783,4 +3155,5 @@ namespace plume {
          MetalAutoreleasePool releasePool;
          if (clearRectsCount == 0) {
 +            performance::count(performance::fullColorClears);
              pendingClears.initialAction[attachmentIndex] = MTL::LoadActionClear;
              pendingClears.clearValues[attachmentIndex].color = colorValue;
-             pendingClears.active = true;
-@@ -2789,6 +3162,7 @@
-         }
+@@ -2790,4 +3163,5 @@ namespace plume {
  
          // For partial clears, do our own quad-based clear
 +        performance::count(performance::partialColorClears);
          checkActiveRenderEncoder();
  
-         // Store state cache
-@@ -2808,16 +3182,21 @@
- 
+@@ -2809,14 +3183,19 @@ namespace plume {
          // Set pixel format for depth attachment if we have one, with write disabled
          if (targetFramebuffer->depthAttachment.format != RenderFormat::UNKNOWN) {
 +            performance::count(performance::partialColorClearsWithDepth);
@@ -543,25 +515,20 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
 +            }
          }
  
-         const MTL::RenderPipelineState *pipelineState = device->getOrCreateClearRenderPipelineState(pipelineDesc);
-@@ -2872,6 +3251,7 @@
-         if (clearDepth || clearStencil) {
+@@ -2873,4 +3252,5 @@ namespace plume {
              // For full framebuffer clears, use the more efficient load action clear
              if (clearRectsCount == 0) {
 +                performance::count(performance::fullDepthStencilClears);
                  const size_t depthIndex = targetFramebuffer->colorAttachments.size();
  
-                 if (clearDepth) {
-@@ -2889,6 +3269,7 @@
-             }
+@@ -2890,4 +3270,5 @@ namespace plume {
  
              // For partial clears, do our own quad-based clear
 +            performance::count(performance::partialDepthStencilClears);
              checkActiveRenderEncoder();
  
-             // Store state cache
-@@ -2984,15 +3365,21 @@
-
+@@ -2984,15 +3365,21 @@ namespace plume {
+ 
          MetalAutoreleasePool releasePool;
 +        // Swap-chain drawables and allocated textures are sibling types.
 +        // Obtain the MTLTexture through their common interface before encoding.
@@ -577,7 +544,7 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
          endOtherEncoders(EncoderType::Blit);
          checkActiveBlitEncoder();
          activeType = EncoderType::Blit;
-
+ 
 -        const MetalTexture *dstTexture = static_cast<const MetalTexture *>(dstLocation.texture);
 -        const MetalTexture *srcTexture = static_cast<const MetalTexture *>(srcLocation.texture);
 -        const MetalBuffer *dstBuffer = static_cast<const MetalBuffer *>(dstLocation.buffer);
@@ -588,16 +555,16 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
 +        if (upload) {
 +            const MetalBuffer *srcBuffer = static_cast<const MetalBuffer *>(srcLocation.buffer);
              assert(srcBuffer != nullptr);
-
-@@ -3017,5 +3404,5 @@
+ 
+@@ -3017,5 +3404,5 @@ namespace plume {
                  bytesPerImage,
                  size,
 -                dstTexture->mtl,
 +                dst,
                  dstLocation.subresource.arrayIndex,
                  dstLocation.subresource.mipLevel,
-@@ -3041,10 +3428,10 @@
-
+@@ -3041,10 +3428,10 @@ namespace plume {
+ 
              activeBlitEncoder->copyFromTexture(
 -                srcTexture->mtl,                    // source texture
 +                src,                    // source texture
@@ -609,33 +576,143 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
 +                dst,                    // destination texture
                  dstLocation.subresource.arrayIndex, // destination slice (baseArrayLayer)
                  dstLocation.subresource.mipLevel,   // destination mipmap level
-@@ -3108,6 +3495,7 @@
-         colorAttachment->setStoreAction(MTL::StoreActionMultisampleResolve);
+@@ -3071,26 +3458,37 @@ namespace plume {
+     }
+ 
+-    void MetalCommandList::copyTexture(const RenderTexture *dstTexture, const RenderTexture *srcTexture) {
+-        assert(dstTexture != nullptr);
+-        assert(srcTexture != nullptr);
++    // The drawable and allocation wrappers have different layouts. Use the
++    // virtual accessor before opening a blit, resolve or compute encoder.
++    static MTL::Texture *transferTexture(const RenderTexture *resource) {
++        auto *texture = resource ? static_cast<const ExtendedRenderTexture *>(resource)->getTexture() : nullptr;
++        return texture && !texture->framebufferOnly() ? texture : nullptr;
++    }
+ 
++    void MetalCommandList::copyTexture(const RenderTexture *dstTexture, const RenderTexture *srcTexture) {
+         MetalAutoreleasePool releasePool;
++        auto *dst = transferTexture(dstTexture);
++        auto *src = transferTexture(srcTexture);
++        if (!src || !dst || src == dst) return;
+         endOtherEncoders(EncoderType::Blit);
+         checkActiveBlitEncoder();
+         activeType = EncoderType::Blit;
+-
+-        const MetalTexture *dst = static_cast<const MetalTexture *>(dstTexture);
+-        const MetalTexture *src = static_cast<const MetalTexture *>(srcTexture);
+-
+-        activeBlitEncoder->copyFromTexture(src->mtl, dst->mtl);
++        activeBlitEncoder->copyFromTexture(src, dst);
+     }
+ 
+     void MetalCommandList::resolveTexture(const RenderTexture *dstTexture, const RenderTexture *srcTexture) {
+-        assert(dstTexture != nullptr);
+-        assert(srcTexture != nullptr);
++        resolveColor(dstTexture, srcTexture, false);
++    }
++
++    bool MetalCommandList::resolveAndKeep(const RenderTexture *dstTexture, const RenderTexture *srcTexture) {
++        return resolveColor(dstTexture, srcTexture, true);
++    }
+ 
++    bool MetalCommandList::resolveColor(const RenderTexture *dstTexture, const RenderTexture *srcTexture, bool preserve) {
+         MetalAutoreleasePool releasePool;
+-        const MetalTexture *dst = static_cast<const MetalTexture *>(dstTexture);
+-        const MetalTexture *src = static_cast<const MetalTexture *>(srcTexture);
++        auto *dst = transferTexture(dstTexture);
++        auto *src = transferTexture(srcTexture);
++        if (!src || !dst || src == dst || src->sampleCount() <= 1 || dst->sampleCount() != 1 ||
++            src->width() != dst->width() || src->height() != dst->height() ||
++            src->pixelFormat() != dst->pixelFormat()) return false;
+ 
+         // For full texture resolves, use the more efficient render pass resolve
+@@ -3103,35 +3501,33 @@ namespace plume {
+         MTL::RenderPassColorAttachmentDescriptor *colorAttachment = renderPassDescriptor->colorAttachments()->object(0);
+ 
+-        colorAttachment->setTexture(src->mtl);
+-        colorAttachment->setResolveTexture(dst->mtl);
++        colorAttachment->setTexture(src);
++        colorAttachment->setResolveTexture(dst);
+         colorAttachment->setLoadAction(MTL::LoadActionLoad);
+-        colorAttachment->setStoreAction(MTL::StoreActionMultisampleResolve);
++        colorAttachment->setStoreAction(preserve ? MTL::StoreActionStoreAndMultisampleResolve : MTL::StoreActionMultisampleResolve);
  
          MTL::RenderCommandEncoder *encoder = mtl->renderCommandEncoder(renderPassDescriptor);
++        if (!encoder) return false;
 +        performance::count(performance::renderEncoderStarts);
          encoder->setLabel(MTLSTR("Resolve Texture Encoder"));
          encoder->endEncoding();
++        return true;
      }
-@@ -3374,6 +3762,7 @@
-             }
+ 
+     void MetalCommandList::resolveTextureRegion(const RenderTexture *dstTexture, const uint32_t dstX, const uint32_t dstY, const RenderTexture *srcTexture, const RenderRect *srcRect, RenderResolveMode resolveMode) {
+-        assert(dstTexture != nullptr);
+-        assert(srcTexture != nullptr);
+-        assert(resolveMode == RenderResolveMode::AVERAGE && "Metal currently only supports AVERAGE resolve mode.");
+-
+         MetalAutoreleasePool releasePool;
+-        const MetalTexture *dst = static_cast<const MetalTexture *>(dstTexture);
+-        const MetalTexture *src = static_cast<const MetalTexture *>(srcTexture);
+-
+-        assert(dst->mtl->usage() & MTL::TextureUsageShaderWrite);
++        auto *dst = transferTexture(dstTexture);
++        auto *src = transferTexture(srcTexture);
++        if (!src || !dst || src == dst || resolveMode != RenderResolveMode::AVERAGE) return;
+ 
+         // Check if we can use full texture resolve
+         const bool canUseFullResolve =
+-        (dst->desc.width == src->desc.width) &&
+-        (dst->desc.height == src->desc.height) &&
++        (dst->width() == src->width()) &&
++        (dst->height() == src->height()) &&
+         (dstX == 0) && (dstY == 0) &&
+         (srcRect == nullptr ||
+          (srcRect->left == 0 &&
+           srcRect->top == 0 &&
+-          static_cast<uint32_t>(srcRect->right) == src->desc.width &&
+-          static_cast<uint32_t>(srcRect->bottom) == src->desc.height));
++          static_cast<uint32_t>(srcRect->right) == src->width() &&
++          static_cast<uint32_t>(srcRect->bottom) == src->height()));
+ 
+         if (canUseFullResolve) {
+@@ -3140,4 +3536,5 @@ namespace plume {
+         }
+ 
++        if (!(dst->usage() & MTL::TextureUsageShaderWrite)) return;
+         endOtherEncoders(EncoderType::Resolve);
+         checkActiveResolveTextureComputeEncoder();
+@@ -3147,6 +3544,6 @@ namespace plume {
+         uint32_t srcX = 0;
+         uint32_t srcY = 0;
+-        uint32_t width = src->mtl->width();
+-        uint32_t height = src->mtl->height();
++        uint32_t width = src->width();
++        uint32_t height = src->height();
+ 
+         if (srcRect != nullptr) {
+@@ -3171,6 +3568,6 @@ namespace plume {
+         };
+ 
+-        activeResolveComputeEncoder->setTexture(src->mtl, 0);
+-        activeResolveComputeEncoder->setTexture(dst->mtl, 1);
++        activeResolveComputeEncoder->setTexture(src, 0);
++        activeResolveComputeEncoder->setTexture(dst, 1);
+         activeResolveComputeEncoder->setBytes(&params, sizeof(params), 0);
+ 
+@@ -3375,4 +3772,5 @@ namespace plume {
  
              activeRenderEncoder = mtl->renderCommandEncoder(renderDescriptor);
 +            performance::count(performance::renderEncoderStarts);
              activeRenderEncoder->setLabel(MTLSTR("Graphics Render Encoder"));
  
-             barrierWait(MetalBarrierStage::GRAPHICS, activeRenderEncoder);
-@@ -3695,6 +4084,8 @@
-             cmdBuffer->encodeWait(interfaceSemaphore->mtl, interfaceSemaphore->mtlEventValue++);
+@@ -3696,4 +4094,6 @@ namespace plume {
          }
  
 +        performance::count(performance::queueWaitCommandBufferCommits);
 +        performance::count(performance::commandBufferCommits);
          cmdBuffer->commit();
  
-         // Commit all command lists except the last one
-@@ -3796,7 +4187,14 @@
- 
+@@ -3797,5 +4197,12 @@ namespace plume {
          const std::string deviceName(mtl->name()->utf8String());
          description.name = deviceName;
 +#if PLUME_IOS
@@ -648,17 +725,13 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
 +#endif
          description.driverVersion = 1; // Unavailable
          description.vendor = mtl->supportsFamily(MTL::GPUFamilyApple1) ? RenderDeviceVendor::APPLE : getRenderDeviceVendor(mtl->registryID());
-         description.dedicatedVideoMemory = mtl->recommendedMaxWorkingSetSize();
-@@ -3856,6 +4254,7 @@
- 
+@@ -3857,4 +4264,5 @@ namespace plume {
      MetalDevice::~MetalDevice() {
          MetalAutoreleasePool releasePool;
 +        pipelineArchive.reset();
          if (timestampCounterSet != nullptr) {
              timestampCounterSet->release();
-         }
-@@ -3868,6 +4267,10 @@
-         clearVertexFunction->release();
+@@ -3869,4 +4277,8 @@ namespace plume {
          clearColorFunction->release();
          clearDepthFunction->release();
 +        if (colorClearNoWriteState != nullptr) {
@@ -667,13 +740,9 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
 +        }
          sharedBlitDescriptor->release();
  
-         if (residencySet != nullptr) {
-@@ -3876,6 +4279,27 @@
-         }
+@@ -3879,4 +4291,25 @@ namespace plume {
+     }
  
-         mtl->release();
-+    }
-+
 +    void MetalDevice::configurePipelineCache(const std::string& directory, const std::string& namespaceKey) {
 +        // Configure once on the host thread before application shader creation.
 +        if (!pipelineArchive) pipelineArchive = std::make_unique<MetalPipelineArchive>(mtl, directory, namespaceKey);
@@ -693,11 +762,11 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
 +
 +    MTL::ComputePipelineState* MetalDevice::createCachedComputePipeline(MTL::ComputePipelineDescriptor* descriptor, NS::Error** error) const {
 +        return pipelineArchive ? pipelineArchive->create(descriptor, error) : mtl->newComputePipelineState(descriptor, MTL::PipelineOptionNone, nullptr, error);
-     }
- 
++    }
++
      std::unique_ptr<RenderDescriptorSet> MetalDevice::createDescriptorSet(const RenderDescriptorSetDesc &desc) {
-@@ -4109,6 +4533,12 @@
-         clearColorFunction = clearShaderLibrary->newFunction(MTLSTR("clearColorFrag"));
+         return std::make_unique<MetalDescriptorSet>(this, desc);
+@@ -4110,4 +4543,10 @@ namespace plume {
          clearDepthFunction = clearShaderLibrary->newFunction(MTLSTR("clearDepthFrag"));
  
 +        // Immutable and device-owned, like the other cached pipeline states.
@@ -708,9 +777,7 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
 +
          // Create depth stencil clear states
          MTL::StencilDescriptor *stencilDescriptor = MTL::StencilDescriptor::alloc()->init();
-         stencilDescriptor->setDepthStencilPassOperation(MTL::StencilOperationReplace);
-@@ -4160,7 +4590,9 @@
-             std::lock_guard lock(resourcesMutex);
+@@ -4161,5 +4600,7 @@ namespace plume {
              if (residencySet != nullptr) {
                  residencySet->addAllocation(resource);
 +                performance::count(performance::residencyAdds);
@@ -718,9 +785,7 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
 +                performance::count(performance::residencyCommits);
              }
              if (addressable) {
-                 gpuAddressableResources.push_back(resource);
-@@ -4173,7 +4605,9 @@
-             std::lock_guard lock(resourcesMutex);
+@@ -4174,5 +4615,7 @@ namespace plume {
              if (residencySet != nullptr) {
                  residencySet->removeAllocation(resource);
 +                performance::count(performance::residencyRemoves);
@@ -728,20 +793,17 @@ diff --git a/plume_metal.cpp b/plume_metal.cpp
 +                performance::count(performance::residencyCommits);
              }
              if (addressable) {
-                 const auto it = std::find(gpuAddressableResources.begin(), gpuAddressableResources.end(), resource);
 diff --git a/plume_metal.h b/plume_metal.h
+index 59ae129..8eb30c4 100644
 --- a/plume_metal.h
 +++ b/plume_metal.h
-@@ -47,6 +47,7 @@
- 
+@@ -48,4 +48,5 @@ namespace plume {
      struct MetalInterface;
      struct MetalDevice;
 +    struct MetalPipelineArchive;
      struct MetalCommandQueue;
      struct MetalTexture;
-     struct MetalTextureView;
-@@ -350,6 +351,9 @@
-         };
+@@ -351,4 +352,7 @@ namespace plume {
  
          MTL::CommandBuffer *mtl = nullptr;
 +        // Baseline color-clear states stay owned until GPU completion because
@@ -749,24 +811,27 @@ diff --git a/plume_metal.h b/plume_metal.h
 +        std::vector<MTL::DepthStencilState*> transientColorClearDepthStates;
          EncoderType activeType = EncoderType::None;
          bool startedEncoding = false;
-         MTL::RenderCommandEncoder *activeRenderEncoder = nullptr;
-@@ -583,5 +587,5 @@
+@@ -489,4 +493,6 @@ namespace plume {
+         void copyTexture(const RenderTexture *dstTexture, const RenderTexture *srcTexture) override;
+         void resolveTexture(const RenderTexture *dstTexture, const RenderTexture *srcTexture) override;
++        bool resolveAndKeep(const RenderTexture *dstTexture, const RenderTexture *srcTexture) override;
++        bool resolveColor(const RenderTexture *dstTexture, const RenderTexture *srcTexture, bool preserve);
+         void resolveTextureRegion(const RenderTexture *dstTexture, uint32_t dstX, uint32_t dstY, const RenderTexture *srcTexture, const RenderRect *srcRect, RenderResolveMode resolveMode) override;
+         void buildBottomLevelAS(const RenderAccelerationStructure *dstAccelerationStructure, RenderBufferReference scratchBuffer, const RenderBottomLevelASBuildInfo &buildInfo) override;
+@@ -583,5 +589,5 @@ namespace plume {
          std::unique_ptr<RenderTextureView> createTextureView(const RenderTextureViewDesc &desc) const override;
          void setName(const std::string &name) override;
 -        MTL::Texture* getTexture() const override { return mtl->texture(); }
 +        MTL::Texture* getTexture() const override { return mtl ? mtl->texture() : nullptr; }
      };
-
-@@ -711,6 +715,7 @@
-         MTL::DepthStencilState *clearDepthState;
+ 
+@@ -712,4 +718,5 @@ namespace plume {
          MTL::DepthStencilState *clearStencilState;
          MTL::DepthStencilState *clearDepthStencilState;
 +        MTL::DepthStencilState *colorClearNoWriteState = nullptr;
  
          std::mutex clearPipelineStateMutex;
-         std::unordered_map<uint64_t, MTL::RenderPipelineState *> clearRenderPipelineStates;
-@@ -728,9 +733,15 @@
- 
+@@ -729,7 +736,13 @@ namespace plume {
          // Counter sets for query pools
          MTL::CounterSet* timestampCounterSet = nullptr;
 +        std::unique_ptr<MetalPipelineArchive> pipelineArchive;
@@ -780,12 +845,26 @@ diff --git a/plume_metal.h b/plume_metal.h
 +        MTL::ComputePipelineState* createCachedComputePipeline(MTL::ComputePipelineDescriptor* descriptor, NS::Error** error) const;
          std::unique_ptr<RenderDescriptorSet> createDescriptorSet(const RenderDescriptorSetDesc &desc) override;
          std::unique_ptr<RenderShader> createShader(const void *data, uint64_t size, const char *entryPointName, RenderShaderFormat format) override;
-         std::unique_ptr<RenderSampler> createSampler(const RenderSamplerDesc &desc) override;
 diff --git a/plume_render_interface.h b/plume_render_interface.h
+index 2048557..4bfe3f6 100644
 --- a/plume_render_interface.h
 +++ b/plume_render_interface.h
-@@ -225,6 +225,11 @@
+@@ -87,4 +87,5 @@ namespace plume {
  
+     struct RenderSwapChain {
++        bool cpuPaced = false;
+         virtual ~RenderSwapChain() { }
+         virtual bool present(uint32_t textureIndex, RenderCommandSemaphore **waitSemaphores, uint32_t waitSemaphoreCount) = 0;
+@@ -145,4 +146,8 @@ namespace plume {
+         virtual void copyTexture(const RenderTexture *dstTexture, const RenderTexture *srcTexture) = 0;
+         virtual void resolveTexture(const RenderTexture *dstTexture, const RenderTexture *srcTexture) = 0;
++#ifdef __APPLE__
++        // An in-pass colour snapshot must leave the multisampled image intact.
++        virtual bool resolveAndKeep(const RenderTexture *, const RenderTexture *) { return false; }
++#endif
+         virtual void resolveTextureRegion(const RenderTexture *dstTexture, uint32_t dstX, uint32_t dstY, const RenderTexture *srcTexture, const RenderRect *srcRect = nullptr, RenderResolveMode resolveMode = RenderResolveMode::AVERAGE) = 0;
+         virtual void buildBottomLevelAS(const RenderAccelerationStructure *dstAccelerationStructure, RenderBufferReference scratchBuffer, const RenderBottomLevelASBuildInfo &buildInfo) = 0;
+@@ -226,4 +231,9 @@ namespace plume {
      struct RenderDevice {
          virtual ~RenderDevice() { }
 +        // Optional persistent backend cache. Configure once before application
@@ -795,4 +874,23 @@ diff --git a/plume_render_interface.h b/plume_render_interface.h
 +        virtual std::string getPipelineCacheStatus() const { return {}; }
          virtual std::unique_ptr<RenderDescriptorSet> createDescriptorSet(const RenderDescriptorSetDesc &desc) = 0;
          virtual std::unique_ptr<RenderShader> createShader(const void *data, uint64_t size, const char *entryPointName, RenderShaderFormat format) = 0;
-         virtual std::unique_ptr<RenderSampler> createSampler(const RenderSamplerDesc &desc) = 0;
+diff --git a/plume_d3d12.cpp b/plume_d3d12.cpp
+--- a/plume_d3d12.cpp
++++ b/plume_d3d12.cpp
+@@ -1393,6 +1393,15 @@
+         const bool tearingAllowed = (swapChainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0U;
+         UINT syncInterval = (vsyncEnabled && !desc.enablePresentWait) ? 1 : 0;
+         UINT flags = (!vsyncEnabled && tearingAllowed) ? DXGI_PRESENT_ALLOW_TEARING : 0;
+-        HRESULT res = d3d->Present(syncInterval, flags);
++        // For an externally paced frame, ask DXGI for an immediate
++        // submission first. Yield briefly on queue contention, then use
++        // normal Present as the fallback. Never discard a back buffer.
++        const bool paced = cpuPaced && !vsyncEnabled && desc.enablePresentWait;
++        HRESULT res = d3d->Present(syncInterval, flags | (paced ? DXGI_PRESENT_DO_NOT_WAIT : 0));
++        if (paced && (res == DXGI_ERROR_WAS_STILL_DRAWING || res == DXGI_ERROR_INVALID_CALL)) {
++            if (res == DXGI_ERROR_WAS_STILL_DRAWING)
++                SwitchToThread();
++            res = d3d->Present(syncInterval, flags);
++        }
+         return SUCCEEDED(res);
+     }

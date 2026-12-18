@@ -3,6 +3,7 @@
 #include <kernel/function.h>
 #include <os/logger.h>
 #include <ui/options_menu.h>
+#include <user/paths.h>
 #include <ui/arcade_country_caption.h>
 #include "arcade_selector.h"
 #include "arcade_music.h"
@@ -177,6 +178,13 @@ namespace
         {
             if (stage.country != country)
                 continue;
+            if (stage.sequence == PhoenixRoute::sequence && !PhoenixRoute::available(GetGamePath()))
+                continue;
+            if (stage.sequence == DragoonRoute::sequence && !DragoonRoute::available(GetGamePath()))
+            {
+                LOGN("Arcade: Egg Dragoon route or asset pack missing.");
+                continue;
+            }
             uint32_t found = end;
             for (uint32_t entry = begin + kept * 0x3C; entry < end; entry += 0x3C)
             {
@@ -258,7 +266,8 @@ PPC_FUNC(sub_82588E78)
     const auto* stage = sequence ? ArcadeNative::FindStage(sequence) : nullptr;
     const bool alternate = ArcadeMusic::BeginStage(stage);
     if (stage)
-        LOGFN("Arcade music: {} uses {}", stage->sequence, alternate ? "CrossWorlds" : "original");
+        LOGFN("Arcade music: {} uses {}", stage->sequence,
+              PhoenixRoute::selected ? "Dark Gaia Phoenix" : DragoonRoute::selected ? "Egg Dragoon" : alternate ? "CrossWorlds" : "original");
     ArcadeCountryCaption::SetVisible(false);
 #endif
     __imp__sub_82588E78(ctx, base);

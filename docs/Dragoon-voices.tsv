@@ -1,0 +1,39 @@
+cue	English_ms	Japanese_ms	Dragoon_event@frame
+V_EGG_012	1894	1676	vs_boss_eggman_robo (combat)
+V_EGG_014	779	539	evqt_egb_cs_c06@4
+V_EGG_015	1270	998	evqt_egb_cs_c15@1.93750
+V_EGG_021	758	1190	vs_boss_eggman_robo (combat)
+V_EGG_022	624	710	vs_boss_eggman_robo (combat)
+V_EGG_027	763	1197	vs_boss_eggman_robo (combat)
+V_EGG_029	1995	1943	vs_boss_eggman_robo (combat)
+V_EGG_030	843	853	evqt_egb_c_c02_a@72.250
+V_EGG_038	3702	3797	vs_boss_eggman_robo (combat)
+V_EGG_041	3744	5147	vs_boss_eggman_robo (combat)
+V_EGG_042	3542	4690	vs_boss_eggman_robo (combat)
+V_EGG_044	2656	3085	evqt_egb_b_c09@0
+V_EGG_045	1318	2144	evqt_egb_cs_c01@12.3750
+V_EGG_046	4352	5197	evqt_egb_b_c05@0
+V_EGG_047	2347	3730	evqt_egb_a_c12@0
+V_EGG_049	747	1733	evqt_egb_cs_c09@0
+V_EGG_050	1414	1880	evqt_egb_c_c04@0
+V_EGG_051	1750	1791	evqt_egb_c_c06@0
+V_EGG_052	2640	2279	vs_boss_eggman_robo (combat)
+V_EGG_054	2310	2255	evqt_egb_a_c08@0.000
+V_WHG_001	375	251	evqt_egb_a_c07@2.09375, evqt_egb_b_c07_c@16.75, evqt_egb_b_c11@25.750, evqt_egb_c_c01@18.59375, evqt_egb_cs_c03@2.43750, evqt_egb_cs_c07_b@3.5000, evqt_egb_cs_c10@10.87500, evqt_egb_cs_c15@5.71875
+V_WHG_003	455	350	evqt_egb_a_c03@7.21875, evqt_egb_a_c06@5.6875, evqt_egb_b_c04_b@55.375, evqt_egb_c_c04@32.5000, evqt_egb_cs_c00@30.6250
+V_WHG_005	751	830	evqt_egb_b_c02_a@51.375, evqt_egb_b_c08@2.6562500, evqt_egb_c_c05@25.3125
+V_WHG_007	528	474	evqt_egb_b_c01@23.1875, evqt_egb_cs_c05@2.71875
+V_WHG_009	1895	1460	evqt_egb_b_c06@14.0625, evqt_egb_b_c11@55.750, evqt_egb_c_c02_a@56.125, evqt_egb_cs_c09@0
+V_WHG_010	543	289	evqt_egb_b_c07_c@48.75
+V_WHG_011	855	700	evqt_egb_a_c10@7.2500, evqt_egb_b_c03@12.1875, evqt_egb_cs_c11_c@11
+V_WHG_012	922	710	evqt_egb_c_c07@64.250
+V_WHG_013	331	411	evqt_egb_cs_c12@0
+V_WHG_014	294	482	evqt_egb_a_c09_b@17
+V_WHG_017	377	639	evqt_egb_a_c05@11.000
+V_WHG_019	2870	2486	evqt_egb_mis@12.625
+V_WHG_026	1828	1865	evqt_egb_a_c04@4.0000
+V_WHG_028	291	544	evqt_egb_a_c01@5.000
+V_WHG_082	2855	4060	vs_boss_evil (candidate only)
+V_WHG_083	3983	5304	vs_boss_evil (candidate only)
+V_WHG_084	2422	3291	vs_boss_evil (candidate only)
+V_WHG_085	2166	2292	vs_boss_evil (candidate only)

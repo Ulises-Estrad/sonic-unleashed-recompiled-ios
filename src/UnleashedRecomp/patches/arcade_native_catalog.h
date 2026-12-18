@@ -13,7 +13,7 @@ struct Stage
     const char* labelKey = "";
     bool allowAlternateMusic = true;
 };
-inline constexpr std::array<Stage, 53> stages{{
+inline constexpr std::array<Stage, 55> stages{{
     {0, 0, "GoToMykonosTutorial", "Act 1", "", false},
     {0, 1, "GoToMykonosAction", "Act 2"},
     {0, 2, "PlayMykonosActionSub01", "Act 3"},
@@ -44,6 +44,7 @@ inline constexpr std::array<Stage, 53> stages{{
     {2, 4, "PlayChinaActionSub02", "Act 5"},
     {2, 5, "PlayChinaActionSub05", "Act 1 (Hard)"},
     {2, 6, "PlayChinaActionSub06", "Act 2 (Hard)"},
+    {2, 7, "GoToChinaBoss", "Dark Gaia Phoenix", nullptr, false},
     {6, 0, "GoToBeachAction", "Act 1"},
     {6, 1, "PlayBeachActionSub02", "Act 2"},
     {6, 2, "PlayBeachActionSub04", "Act 3"},
@@ -67,6 +68,7 @@ inline constexpr std::array<Stage, 53> stages{{
     {7, 3, "PlayNYActionSub03", "Act 1 (Hard)"},
     {8, 0, "GoToEggManLandAction", "Act 1"},
     {8, 1, "GoToDarkGaia", "Dark Gaia", nullptr, false},
+    {8, 2, "GoToEggManLandBoss", "Egg Dragoon", nullptr, false},
 }};
 
 inline constexpr const Stage* FindStage(std::string_view sequence)

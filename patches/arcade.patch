@@ -404,7 +404,7 @@ index d104e81..5807ffa 100644
  }
 +
 diff --git a/UnleashedRecomp/gpu/video.cpp b/UnleashedRecomp/gpu/video.cpp
-index 0205276..f434bf5 100644
+index 0205276..10bc600 100644
 --- a/UnleashedRecomp/gpu/video.cpp
 +++ b/UnleashedRecomp/gpu/video.cpp
 @@ -33,6 +33,17 @@
@@ -623,7 +623,7 @@ index 0205276..f434bf5 100644
  }
  
  void Video::WaitOnSwapChain()
-@@ -2882,8 +2964,128 @@ void Video::WaitOnSwapChain()
+@@ -2882,8 +2964,137 @@ void Video::WaitOnSwapChain()
  static bool g_shouldPrecompilePipelines;
  static std::atomic<bool> g_executedCommandList;
  
@@ -712,13 +712,22 @@ index 0205276..f434bf5 100644
 +            const auto sleepEnded = std::chrono::steady_clock::now();
 +#else
 +#if defined(_WIN32)
-+            if (!paced || !TitanNative::PhoenixArcade::waitForFrame(waitUntil))
++            // Both bosses pace before the swap. Only Phoenix also opts
++            // into nonblocking presentation, which is a separate decision.
++            const bool preciseWait = beforeSwap && !Config::VSync;
++            if (!preciseWait || !TitanNative::PhoenixArcade::waitForFrame(waitUntil))
 +#endif
 +                std::this_thread::sleep_for(std::chrono::floor<std::chrono::milliseconds>(waitUntil - now - 2ms));
 +#endif
 +
 +            while ((now = std::chrono::steady_clock::now()) < waitUntil)
 +                std::this_thread::yield();
++#if defined(_WIN32)
++            // A thread can miss its deadline inside the wait, too. Don't
++            // send a burst of short frames when Windows schedules it again.
++            if (preciseWait && now - s_next > 4ms)
++                s_next = now;
++#endif
 +#ifdef UNLEASHED_RECOMP_IOS
 +            const auto actualSleepNs = std::chrono::duration_cast<std::chrono::nanoseconds>(sleepEnded - waitStarted).count();
 +            const auto actualYieldNs = std::chrono::duration_cast<std::chrono::nanoseconds>(now - sleepEnded).count();
@@ -752,7 +761,7 @@ index 0205276..f434bf5 100644
      g_readyForCommands = false;
  
      RenderCommand cmd;
-@@ -2905,6 +3107,27 @@ void Video::Present()
+@@ -2905,6 +3116,27 @@ void Video::Present()
      g_executedCommandList.wait(false);
      g_executedCommandList = false;
  
@@ -780,7 +789,7 @@ index 0205276..f434bf5 100644
      if (g_swapChainValid)
      {
          if (g_pendingWaitOnSwapChain)
-@@ -2914,7 +3137,11 @@ void Video::Present()
+@@ -2914,7 +3146,11 @@ void Video::Present()
              g_presentWaitProfiler.End();
          }
  
@@ -792,7 +801,7 @@ index 0205276..f434bf5 100644
          g_swapChainValid = g_swapChain->present(g_backBufferIndex, signalSemaphores, std::size(signalSemaphores));
      }
  
-@@ -2947,30 +3174,136 @@ void Video::Present()
+@@ -2947,30 +3183,136 @@ void Video::Present()
      cmd.type = RenderCommandType::BeginCommandList;
      g_renderQueue.enqueue(cmd);
  
@@ -949,7 +958,7 @@ index 0205276..f434bf5 100644
  }
  
  void Video::StartPipelinePrecompilation()
-@@ -3092,12 +3425,17 @@ static void ProcExecuteCommandList(const RenderCommand& cmd)
+@@ -3092,12 +3434,17 @@ static void ProcExecuteCommandList(const RenderCommand& cmd)
  
      g_executedCommandList = true;
      g_executedCommandList.notify_one();
@@ -967,7 +976,7 @@ index 0205276..f434bf5 100644
  }
  
  static GuestSurface* GetBackBuffer()
-@@ -3356,8 +3694,11 @@ static void StretchRect(GuestDevice* device, uint32_t flags, uint32_t, GuestText
+@@ -3356,8 +3703,11 @@ static void StretchRect(GuestDevice* device, uint32_t flags, uint32_t, GuestText
  static void SetTextureInRenderThread(uint32_t index, GuestTexture* texture);
  static void SetSurface(uint32_t index, GuestSurface* surface);
  
@@ -979,7 +988,7 @@ index 0205276..f434bf5 100644
      const auto& args = cmd.stretchRect;
  
      const bool isDepthStencil = (args.flags & 0x4) != 0;
-@@ -3428,6 +3769,8 @@ static void SetRenderTarget(GuestDevice* device, uint32_t index, GuestSurface* r
+@@ -3428,6 +3778,8 @@ static void SetRenderTarget(GuestDevice* device, uint32_t index, GuestSurface* r
  static void ProcSetRenderTarget(const RenderCommand& cmd)
  {
      const auto& args = cmd.setRenderTarget;
@@ -988,7 +997,7 @@ index 0205276..f434bf5 100644
  
      SetDirtyValue(g_dirtyStates.renderTargetAndDepthStencil, g_renderTarget, args.renderTarget);
      SetDirtyValue(g_dirtyStates.pipelineState, g_pipelineState.renderTargetFormat, args.renderTarget != nullptr ? args.renderTarget->format : RenderFormat::UNKNOWN);
-@@ -3450,6 +3793,8 @@ static void SetDepthStencilSurface(GuestDevice* device, GuestSurface* depthStenc
+@@ -3450,6 +3802,8 @@ static void SetDepthStencilSurface(GuestDevice* device, GuestSurface* depthStenc
  static void ProcSetDepthStencilSurface(const RenderCommand& cmd)
  {
      const auto& args = cmd.setDepthStencilSurface;
@@ -997,7 +1006,7 @@ index 0205276..f434bf5 100644
  
      SetDirtyValue(g_dirtyStates.renderTargetAndDepthStencil, g_depthStencil, args.depthStencil);
      SetDirtyValue(g_dirtyStates.pipelineState, g_pipelineState.depthStencilFormat, args.depthStencil != nullptr ? args.depthStencil->format : RenderFormat::UNKNOWN);
-@@ -4288,7 +4633,32 @@ static RenderPipeline* CreateGraphicsPipelineInRenderThread(PipelineState pipeli
+@@ -4288,7 +4642,32 @@ static RenderPipeline* CreateGraphicsPipelineInRenderThread(PipelineState pipeli
      auto& pipeline = g_pipelines[hash];
      if (pipeline == nullptr)
      {
@@ -1030,7 +1039,7 @@ index 0205276..f434bf5 100644
  
  #ifdef ASYNC_PSO_DEBUG
          bool loading = *SWA::SGlobals::ms_IsLoading;
-@@ -4581,11 +4951,21 @@ static void ProcSetPixelShaderConstants(const RenderCommand& cmd)
+@@ -4581,11 +4960,21 @@ static void ProcSetPixelShaderConstants(const RenderCommand& cmd)
  static void ProcAddPipeline(const RenderCommand& cmd)
  {
      auto& args = cmd.addPipeline;
@@ -1052,7 +1061,7 @@ index 0205276..f434bf5 100644
  #ifdef ASYNC_PSO_DEBUG
          ++g_pipelinesCreatedAsynchronously;
  #endif
-@@ -4595,18 +4975,17 @@ static void ProcAddPipeline(const RenderCommand& cmd)
+@@ -4595,18 +4984,17 @@ static void ProcAddPipeline(const RenderCommand& cmd)
  #ifdef ASYNC_PSO_DEBUG
          ++g_pipelinesDropped;
  #endif
@@ -1074,7 +1083,7 @@ index 0205276..f434bf5 100644
      bool foundAny = PopulateBarriersForStretchRect(renderTarget, depthStencil);
  
      for (const auto surface : g_pendingMsaaResolves)
-@@ -4637,6 +5016,13 @@ static void FlushRenderStateForRenderThread()
+@@ -4637,6 +5025,13 @@ static void FlushRenderStateForRenderThread()
  
      SetFramebuffer(renderTarget, depthStencil, false);
      FlushViewport();
@@ -1088,7 +1097,7 @@ index 0205276..f434bf5 100644
  
      auto& commandList = g_commandLists[g_frame];
  
-@@ -4770,9 +5156,12 @@ static void DrawPrimitive(GuestDevice* device, uint32_t primitiveType, uint32_t
+@@ -4770,9 +5165,12 @@ static void DrawPrimitive(GuestDevice* device, uint32_t primitiveType, uint32_t
      queue.submit();
  }
  
@@ -1101,7 +1110,7 @@ index 0205276..f434bf5 100644
  
      SetPrimitiveType(args.primitiveType);
  
-@@ -4796,6 +5185,7 @@ static void ProcDrawPrimitive(const RenderCommand& cmd)
+@@ -4796,6 +5194,7 @@ static void ProcDrawPrimitive(const RenderCommand& cmd)
          commandList->drawIndexedInstanced(indexCount, args.primitiveCount / indexCount, 0, 0, 0);
      else
          commandList->drawInstanced(args.primitiveCount, 1, args.startVertex, 0);
@@ -1109,7 +1118,7 @@ index 0205276..f434bf5 100644
  }
  
  static void DrawIndexedPrimitive(GuestDevice* device, uint32_t primitiveType, int32_t baseVertexIndex, uint32_t startIndex, uint32_t primCount)
-@@ -4813,8 +5203,12 @@ static void DrawIndexedPrimitive(GuestDevice* device, uint32_t primitiveType, in
+@@ -4813,8 +5212,12 @@ static void DrawIndexedPrimitive(GuestDevice* device, uint32_t primitiveType, in
      queue.submit();
  }
  
@@ -1122,7 +1131,7 @@ index 0205276..f434bf5 100644
      const auto& args = cmd.drawIndexedPrimitive;
  
      uint32_t indexCount = CheckInstancing();
-@@ -4825,6 +5219,27 @@ static void ProcDrawIndexedPrimitive(const RenderCommand& cmd)
+@@ -4825,6 +5228,27 @@ static void ProcDrawIndexedPrimitive(const RenderCommand& cmd)
      FlushRenderStateForRenderThread();
  
      g_commandLists[g_frame]->drawIndexedInstanced(args.primCount, 1, args.startIndex, args.baseVertexIndex, 0);
@@ -1150,7 +1159,7 @@ index 0205276..f434bf5 100644
  }
  
  static void DrawPrimitiveUP(GuestDevice* device, uint32_t primitiveType, uint32_t primitiveCount, void* vertexStreamZeroData, uint32_t vertexStreamZeroStride)
-@@ -4846,7 +5261,14 @@ static void DrawPrimitiveUP(GuestDevice* device, uint32_t primitiveType, uint32_
+@@ -4846,7 +5270,14 @@ static void DrawPrimitiveUP(GuestDevice* device, uint32_t primitiveType, uint32_
  
  static void ProcDrawPrimitiveUP(const RenderCommand& cmd)
  {
@@ -1165,7 +1174,7 @@ index 0205276..f434bf5 100644
  
      uint32_t indexCount = CheckInstancing();
      if (indexCount > 0)
-@@ -4883,6 +5305,7 @@ static void ProcDrawPrimitiveUP(const RenderCommand& cmd)
+@@ -4883,6 +5314,7 @@ static void ProcDrawPrimitiveUP(const RenderCommand& cmd)
          g_commandLists[g_frame]->drawIndexedInstanced(indexCount, 1, 0, 0, 0);
      else
          g_commandLists[g_frame]->drawInstanced(args.primitiveCount, 1, 0, 0);
@@ -1173,7 +1182,7 @@ index 0205276..f434bf5 100644
  }
  
  static const char* ConvertDeclUsage(uint32_t usage)
-@@ -6385,6 +6808,9 @@ struct PipelineStateQueueItem
+@@ -6385,6 +6817,9 @@ struct PipelineStateQueueItem
      XXH64_hash_t pipelineHash;
      PipelineState pipelineState;
      std::shared_ptr<PipelineTaskToken> token;
@@ -1183,7 +1192,7 @@ index 0205276..f434bf5 100644
  #ifdef ASYNC_PSO_DEBUG
      std::string pipelineName;
  #endif
-@@ -6393,11 +6819,20 @@ struct PipelineStateQueueItem
+@@ -6393,11 +6828,20 @@ struct PipelineStateQueueItem
  static moodycamel::BlockingConcurrentQueue<PipelineStateQueueItem> g_pipelineStateQueue;
  
  static void CompilePipeline(XXH64_hash_t pipelineHash, const PipelineState& pipelineState
@@ -1204,7 +1213,7 @@ index 0205276..f434bf5 100644
      auto pipeline = CreateGraphicsPipeline(pipelineState);
  #ifdef ASYNC_PSO_DEBUG
      pipeline->setName(pipelineName);
-@@ -6407,8 +6842,27 @@ static void CompilePipeline(XXH64_hash_t pipelineHash, const PipelineState& pipe
+@@ -6407,8 +6851,27 @@ static void CompilePipeline(XXH64_hash_t pipelineHash, const PipelineState& pipe
      RenderCommand cmd;
      cmd.type = RenderCommandType::AddPipeline;
      cmd.addPipeline.hash = pipelineHash;
@@ -1232,7 +1241,7 @@ index 0205276..f434bf5 100644
  }
  
  static void PipelineCompilerThread()
-@@ -6446,6 +6900,9 @@ static void PipelineCompilerThread()
+@@ -6446,6 +6909,9 @@ static void PipelineCompilerThread()
  #endif
  
          CompilePipeline(queueItem.pipelineHash, queueItem.pipelineState
@@ -1242,7 +1251,7 @@ index 0205276..f434bf5 100644
  #ifdef ASYNC_PSO_DEBUG
              , queueItem.pipelineName.c_str()
  #endif
-@@ -6493,6 +6950,7 @@ static void EnqueueGraphicsPipelineCompilation(
+@@ -6493,6 +6959,7 @@ static void EnqueueGraphicsPipelineCompilation(
  
      if (shouldCompile)
      {
@@ -1250,7 +1259,7 @@ index 0205276..f434bf5 100644
          bool loading = *SWA::SGlobals::ms_IsLoading;
          if (!loading && isPrecompiledPipeline)
          {
-@@ -6504,7 +6962,9 @@ static void EnqueueGraphicsPipelineCompilation(
+@@ -6504,7 +6971,9 @@ static void EnqueueGraphicsPipelineCompilation(
              );
          }
          else
@@ -1260,7 +1269,7 @@ index 0205276..f434bf5 100644
              if (tokenPair.sharedToken == nullptr && tokenPair.token.type != PipelineTaskType::Null)
                  tokenPair.sharedToken = std::make_shared<PipelineTaskToken>(std::move(tokenPair.token));
  
-@@ -6512,10 +6972,35 @@ static void EnqueueGraphicsPipelineCompilation(
+@@ -6512,10 +6981,35 @@ static void EnqueueGraphicsPipelineCompilation(
              queueItem.pipelineHash = hash;
              queueItem.pipelineState = pipelineState;
              queueItem.token = tokenPair.sharedToken;
@@ -1296,7 +1305,7 @@ index 0205276..f434bf5 100644
          }
      }
  
-@@ -7086,27 +7571,85 @@ static void CompileParticleMaterialPipeline(const Hedgehog::Sparkle::CParticleMa
+@@ -7086,27 +7580,85 @@ static void CompileParticleMaterialPipeline(const Hedgehog::Sparkle::CParticleMa
      }
  }
  
@@ -1382,7 +1391,7 @@ index 0205276..f434bf5 100644
  }
  
  // CModelData::CheckMadeAll
-@@ -7273,6 +7816,11 @@ static void PipelineTaskConsumerThread()
+@@ -7273,6 +7825,11 @@ static void PipelineTaskConsumerThread()
  
      std::vector<PipelineTask> localPipelineTaskQueue;
      std::unique_ptr<GuestThreadContext> ctx;
@@ -1394,7 +1403,7 @@ index 0205276..f434bf5 100644
  
      while (true)
      {
-@@ -7291,9 +7839,26 @@ static void PipelineTaskConsumerThread()
+@@ -7291,9 +7848,26 @@ static void PipelineTaskConsumerThread()
          }
  
          bool allHandled = true;
@@ -1421,7 +1430,7 @@ index 0205276..f434bf5 100644
              switch (type)
              {
              case PipelineTaskType::DatabaseData:
-@@ -7358,6 +7923,21 @@ static void PipelineTaskConsumerThread()
+@@ -7358,6 +7932,21 @@ static void PipelineTaskConsumerThread()
                  else
                  {
                      allHandled = false;
@@ -1443,7 +1452,7 @@ index 0205276..f434bf5 100644
                  }
  
                  break;
-@@ -7365,6 +7945,9 @@ static void PipelineTaskConsumerThread()
+@@ -7365,6 +7954,9 @@ static void PipelineTaskConsumerThread()
  
              case PipelineTaskType::PrecompilePipelines:
              {
@@ -1453,7 +1462,7 @@ index 0205276..f434bf5 100644
                  // Deliberately leaving the type null to account for the enqueue
                  // call not incrementing the compiling pipeline task counter.
                  PipelineTaskTokenPair tokenPair;
-@@ -7513,11 +8096,54 @@ static void PipelineTaskConsumerThread()
+@@ -7513,11 +8105,54 @@ static void PipelineTaskConsumerThread()
                  break;
              }
              }
@@ -1508,7 +1517,7 @@ index 0205276..f434bf5 100644
          std::this_thread::yield();
      }
  }
-@@ -8028,3 +8654,5 @@ GUEST_FUNCTION_STUB(sub_82BEA018);
+@@ -8028,3 +8663,5 @@ GUEST_FUNCTION_STUB(sub_82BEA018);
  GUEST_FUNCTION_STUB(sub_82BEA7C0);
  GUEST_FUNCTION_STUB(sub_82BFFF88); // D3DXFilterTexture
  GUEST_FUNCTION_STUB(sub_82BD96D0);

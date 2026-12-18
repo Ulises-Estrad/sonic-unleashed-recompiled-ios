@@ -13,15 +13,24 @@ import tempfile
 
 
 def install_tile(atlas: bytes, tile: bytes) -> bytes:
-    """Replace only PicIndex 8 at (544,272) in the day atlas."""
+    """Replace PicIndex 8, the 270 x 135 rectangle at (542,272)."""
     if (atlas[:4] != b"DDS " or atlas[84:88] != b"DXT1" or
             struct.unpack_from("<II", atlas, 12) != (512, 1024) or
             len(atlas) != 128 + 256 * 128 * 8 or len(tile) != 68 * 34 * 8):
         raise ValueError("Expected 1024x512 BC1 atlas and 272x136 BC1 tile")
     data = bytearray(atlas)
     for y in range(34):
-        start = 128 + (256 * (68 + y) + 136) * 8
-        data[start:start + 68 * 8] = tile[y * 68 * 8:(y + 1) * 68 * 8]
+        start = 128 + (256 * (68 + y) + 135) * 8
+        # The first two texels share a BC1 block with the previous act.
+        # Keep its endpoints, left texel and separator intact. Extend the
+        # dark edge over the two remaining placeholder texels on each row.
+        a, b = struct.unpack_from("<HH", atlas, start)
+        dark = int(a > b)
+        for line in range(4):
+            i = start + 4 + line
+            data[i] = (data[i] & 15) | (dark * 0x50)
+        # 67 full blocks finish at x=811. Leave the next gutter alone.
+        data[start + 8:start + 68 * 8] = tile[y * 544:y * 544 + 536]
     return bytes(data)
 
 
@@ -49,8 +58,10 @@ def main():
         work = Path(temp)
         for name, slot, video, timestamp in rows:
             for size in ("924x520", "272x136"):
+                scale = ("scale=268:135:flags=lanczos,format=rgba,pad=272:136:0:0:black"
+                         if size == "272x136" else "scale=924:520:flags=lanczos")
                 subprocess.run([opt.ffmpeg, "-v", "error", "-y", "-ss", timestamp, "-threads", "2",
-                                "-i", video, "-an", "-vf", f"scale={size}:flags=lanczos",
+                                "-i", video, "-an", "-vf", scale,
                                 "-frames:v", "1", "-pix_fmt", "rgba", "-f", "rawvideo",
                                 work / f"{size}.rgba"], check=True)
             subprocess.run([opt.encoder, work / "924x520.rgba", folder / f"{name}Loading.dds",

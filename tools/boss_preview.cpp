@@ -1,5 +1,6 @@
 // Build the two native BC1 payloads from RGBA frame exports.
 // Use the pinned engine's thirdparty/stb include path.
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -8,6 +9,30 @@
 
 #define STB_DXT_IMPLEMENTATION
 #include <stb_dxt.h>
+
+// The original Chun-Nan and Eggmanland textures have the LCD treatment
+// baked into the background. The game animates a separate 340 x 460
+// tutorial at the right. Leave the foreground, including its icons, alone.
+static void loadingScreen(std::vector<unsigned char> &pixels)
+{
+    constexpr int width = 924;
+    for (int y = 0; y < 520; ++y)
+    {
+        auto row = pixels.data() + y * width * 4;
+        for (int x = 0; x < width; ++x)
+        {
+            // Reframe the boss in the visible left-hand part of the screen.
+            // Keep scenery across the thin bands above and below the panel.
+            int sx = x + (x < 550 ? 152 : 152 * (width - 1 - x) / (width - 1 - 550));
+            const int fade = y >= 30 && y < 490 ? std::clamp(594 - x, 0, 28) : 28;
+            for (int c = 0; c < 3; ++c)
+            {
+                const int level = (row[4 * sx + c] * 44 + 50) / 100 + (y % 3 == 2 ? 13 : 0);
+                row[4 * x + c] = static_cast<unsigned char>((level * fade + 14) / 28);
+            }
+        }
+    }
+}
 
 static bool encode(const char *src, const char *dest, int w, int h)
 {
@@ -18,6 +43,7 @@ static bool encode(const char *src, const char *dest, int w, int h)
     std::ofstream out(dest, std::ios::binary);
     if (w == 924)
     {
+        loadingScreen(rgba);
         // Desktop and Metal both consume the guest's 924 x 520 loading image.
         std::uint32_t dds[32] = {0x20534444,124,0x81007,std::uint32_t(h),std::uint32_t(w),std::uint32_t(w*h/2)};
         dds[19] = 32;

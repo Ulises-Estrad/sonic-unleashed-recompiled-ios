@@ -19,24 +19,53 @@ static int reach(Fight &f, Phase phase, bool evade=false)
     assert(false);
     return 0;
 }
-// Reverse across each cylinder, then release boost during the windup.
+// Former no-damage route. Keeping the same lateral lane should be unsafe.
 static Input strafe(const Fight &f)
 {
     const int lane=f.round ? f.age/28 : (f.age+2)/25;
     const bool left=bool(lane&1);
     return {16,0,left ? -1.f : 1.f};
 }
+// Bank in both axes with an inclined camera. Recenter before the ice
+// charge so the dodge and parry tests start in the normal flight view.
+static Input weave(const Fight &f, int pitch=24, float period=28.f)
+{
+    // Let the boss finish backing away before tilting the camera.
+    const int bank=f.age-(Fight::FirstFire-48);
+    if (bank<0) return {};
+    const float a=bank*6.28318531f/period;
+    const unsigned center=f.age==f.lastFire()+20 ? TitanFlight::Recenter : 0;
+    return {16,center,std::cos(a),std::sin(a),0,bank<pitch ? 1.f : 0.f};
+}
+static void evadeBarrage(Fight &f)
+{
+    // A wall or a previous knockback can obstruct a bank. Try distinct
+    // paths from the same opening and require a clean run on real inputs.
+    for (int pitch : {24,32,18})
+        for (float period : {28.f,32.f,36.f,24.f})
+        {
+            Fight run=f;
+            while (run.phase==Phase::Cannons && !run.bulletCaught)
+                run.step(weave(run,pitch,period));
+            if (!run.bulletCaught && run.phase==Phase::IceCharge)
+            {
+                assert(run.health==f.health && run.lostRings==f.lostRings);
+                f=run;
+                return;
+            }
+        }
+    assert(false && "No clean bank through this volley");
+}
 // Run actual projectile collision for all four damage/dodge combinations.
 static void sequence(Fight &f, bool bullets, bool ice)
 {
     reach(f,Phase::Cannons);
     assert(!f.bulletCaught && !f.iceCaught && !f.fired);
-    while (f.phase==Phase::Cannons)
+    if (bullets)
     {
-        Input in{};
-        if (!bullets) in=strafe(f);
-        f.step(in);
+        while (f.phase==Phase::Cannons) f.step({});
     }
+    else evadeBarrage(f);
     assert(f.phase==Phase::IceCharge && f.bulletCaught==bullets);
     assert(f.fired==(f.round ? 60 : 48) && f.barrageTicks()==(f.round ? 426 : 425));
     assert(!f.blocking && f.canFly());
@@ -278,6 +307,45 @@ static void iceTracking()
     assert(f.open() && f.bulletCaught && f.malfunction);
 }
 
+static void vulcanTracking()
+{
+    for (int round=0;round<Fight::Rounds;++round)
+    {
+        // Different reversal rates and initial directions must not cancel
+        // the velocity estimate for a whole cylinder.
+        for (int cadence : {10,18,25,28,36,45,64})
+            for (float sign : {-1.f,1.f})
+            {
+                Fight f;
+                f.round=round;
+                f.startBarrage();
+                while (f.phase==Phase::Cannons)
+                {
+                    const float x=(f.age/cadence)%2 ? -sign : sign;
+                    f.step({16,0,x});
+                }
+                assert(f.lostRings>0 && f.health>0);
+            }
+    }
+    // A turn after lock must leave the remaining bank and flight identical.
+    Fight a;
+    a.startBarrage();
+    while (!a.shots[0].locked && a.age<Fight::FirstFire+24) a.step({16,0,1});
+    auto shot=a.shots[0];
+    assert(shot.locked && shot.guiding && !shot.ice);
+    Fight b=a;
+    b.player={10,Fight::Ceiling,0};
+    auto other=shot;
+    for (int i=0;i<20 && shot.guiding;++i)
+    {
+        a.steer(shot,{.5f,0,0});
+        b.steer(other,{-.2f,.4f,.1f});
+        assert(length(shot.velocity-other.velocity)<.00001f);
+        shot.position=shot.position+shot.velocity;
+        other.position=other.position+other.velocity;
+    }
+    assert(!shot.guiding && !other.guiding);
+}
 static void evasion()
 {
     for (int round=0;round<Fight::Rounds;++round)
@@ -313,8 +381,11 @@ static void evasion()
                 while (f.phase==Phase::IceCharge || f.phase==Phase::IceFlight) f.step(hold);
                 assert(f.frozen() && !f.iceCommitted);
             }
+            Fight predictable=start;
+            while (predictable.phase==Phase::Cannons) predictable.step(strafe(predictable));
+            assert(predictable.bulletCaught && predictable.lostRings>=6);
             Fight moving=start;
-            while (moving.phase==Phase::Cannons) moving.step(strafe(moving));
+            evadeBarrage(moving);
             assert(!moving.bulletCaught && moving.health==100);
             // At the wall, holding or pressing too early is tracked into
             // the freeze. A real late boost keeps Sonic moving into Drill.
@@ -507,7 +578,7 @@ static void wideShot()
             f.round=round;
             f.health=ice ? 12 : 24;
             f.startBarrage();
-            while (f.phase==Phase::Cannons) f.step(strafe(f));
+            evadeBarrage(f);
             reach(f,Phase::IceFlight);
             while (f.phase==Phase::IceFlight)
                 f.step(ice ? Input{} : Input{16,0,f.leftSwipe() ? 1.f : -1.f});
@@ -865,6 +936,7 @@ int main()
     recoveryControls();
     barrage();
     iceTracking();
+    vulcanTracking();
     evasion();
     assert(crosses({-8,0,0},{8,0,0},.1f));
     assert(!crosses({-8,1,0},{8,1,0},.9f));

@@ -62,10 +62,17 @@ class TitanRelease(unittest.TestCase):
             start = 128 + row * 2048
             expected = bytearray(2048)
             if 68 <= row < 102:
-                expected[1088:1632] = b"\xff" * 544
+                expected[1088:1624] = b"\xff" * 536
             self.assertEqual(result[start:start + 2048], expected)
         with self.assertRaises(ValueError):
             install_tile(atlas, b"")
+
+        # Phoenix has a pure white placeholder in the two columns that
+        # straddle the neighboring act. Keep the left pixel and divider.
+        x = 128 + 68 * 2048 + 135 * 8
+        atlas[x:x+8] = bytes.fromhex("ffff00000c0c0c0c")
+        result = install_tile(atlas, bytes(68 * 34 * 8))
+        self.assertEqual(result[x:x+8], bytes.fromhex("ffff00005c5c5c5c"))
 
     def test_unchanged_game_data_and_original_sounds(self):
         files = entries()

@@ -56,6 +56,9 @@ struct Bolt
     // continues past Sonic instead of circling back through the camera.
     float lead = 0;
     bool guiding = false;
+    int lockTicks = 4;
+    Point arc{}, intercept{};
+    bool locked = false;
 };
 // A shot starts at the animated outlet and spreads along its radial offset
 // from the central guide. The simulation can also run with a single point.
@@ -535,10 +538,18 @@ struct Fight
             }
             else
             {
-                // A leading round in each cylinder intercepts a constant
-                // strafe. The others chase from behind or cut across it.
-                constexpr float leads[]={.30f,.42f,.21f,1.f,.38f,.25f};
-                shot.lead=leads[(fired+round)%Barrels];
+                // Two intercepts, a return shot, and cuts through the current
+                // lane. Vary the order and the approach on each revolution.
+                const int cycle=fired/Barrels;
+                const int pattern=(fired+cycle*5+round*2)%Barrels;
+                constexpr float leads[]={1.f,.12f,-.89f,1.f,.35f,-.35f};
+                constexpr int locks[]={7,9,6,9,7,8};
+                shot.lead=leads[pattern];
+                shot.lockTicks=locks[pattern]+(cycle+barrel+round)%3;
+                const Point right=side(sight-muzzle);
+                const float sign=((fired+cycle+round)&1) ? -1.f : 1.f;
+                shot.arc=(right*sign+Point{0,((pattern+cycle)%3-1)*.82f,0})*
+                    std::min(8.f,length(player-muzzle)*.19f);
                 shot.guiding=true;
                 ++fired;
             }
@@ -563,20 +574,43 @@ struct Fight
     {
         if (!health || (!shot.ice && !shot.guiding)) return;
         const float speed=shot.ice ? IceSpeed : bulletSpeed();
-        const float distance=length(player-shot.position);
+        const float distance=length((shot.locked ? shot.intercept : player)-shot.position);
         const float remaining=std::max(0.f,distance/speed-1.f);
-        // The leading round needs a stable velocity estimate. A hard turn
-        // spoils that prediction until the gun has tracked the new lane.
-        const float confidence=curve((dot(trackedMotion,movement)/
-            std::max(.001f,dot(movement,movement))-.70f)*5.f);
-        const float lead=shot.ice ? 1.f : shot.lead<1.f ? shot.lead : .24f+.76f*confidence;
-        Point target=player+movement*(remaining*lead);
-        if (shot.ice && iceCommitted) target=iceTarget;
+        Point target=player+movement*remaining;
+        if (shot.ice)
+        {
+            if (iceCommitted) target=iceTarget;
+        }
+        else
+        {
+            // Choose a point in space first. Continue the bank into it
+            // without sampling Sonic again, even if he turns underneath.
+            if (!shot.locked)
+            {
+                const bool fast=!blocking && dot(movement,movement)>Cruise*Cruise*1.1f;
+                const Point drift=fast ? trackedMotion*shot.lead : movement;
+                const float closing=speed-dot(drift,unit(player-shot.position));
+                const float flight=std::max(0.f,distance/std::max(speed*.5f,closing)-1.f);
+                shot.intercept=player+drift*flight;
+                shot.intercept.y=std::clamp(shot.intercept.y,Floor,Ceiling);
+                const float radius=std::hypot(shot.intercept.x,shot.intercept.z);
+                if (radius>ArenaRadius)
+                {
+                    shot.intercept.x*=ArenaRadius/radius;
+                    shot.intercept.z*=ArenaRadius/radius;
+                }
+                // A stationary or slowly recoiling target needs no long
+                // lead. Keep these rounds on the near part of the arc.
+                shot.locked=fast && remaining<=shot.lockTicks;
+            }
+            target=shot.intercept+shot.arc*curve((remaining-4.f)/7.f);
+            target.y=std::clamp(target.y,Floor,Ceiling);
+        }
         const float edge=std::hypot(target.x,target.z);
         if (edge>ArenaRadius) { target.x*=ArenaRadius/edge; target.z*=ArenaRadius/edge; }
 
-        // Leave room to see the initial fan. Curve back towards the lock,
-        // then stop steering for the last four ticks of the Vulcan run.
+        // The terminal segment is ballistic. Once a round commits it can
+        // neither follow a dodge nor turn around on the far side of Sonic.
         const float travelled=length(shot.position-shot.source);
         const float portion=travelled/std::max(.001f,travelled+distance);
         const float bend=.17f+.58f*curve((portion-.08f)/.43f);
@@ -589,7 +623,15 @@ struct Fight
     }
     void projectiles(Point previous,float lava=-10.f)
     {
-        if (phase==Phase::Cannons) trackedMotion=lerp(trackedMotion,player-previous,.0625f);
+        if (phase==Phase::Cannons)
+        {
+            // Estimate a line of travel from the positions the gun can see.
+            // A reversal swaps the two ends of that line. Banking onto a
+            // different heading takes time for the cannon to follow.
+            const Point movement=player-previous;
+            if (dot(trackedMotion,movement)<0) trackedMotion=trackedMotion*-1.f;
+            trackedMotion=lerp(trackedMotion,movement,.085f);
+        }
         for (auto &shot : shots)
         {
             if (!shot.life || shot.born==tick) continue;

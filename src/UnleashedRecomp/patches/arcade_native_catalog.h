@@ -67,8 +67,8 @@ inline constexpr std::array<Stage, 55> stages{{
     {7, 2, "PlayNYActionSub02", "Act 3"},
     {7, 3, "PlayNYActionSub03", "Act 1 (Hard)"},
     {8, 0, "GoToEggManLandAction", "Act 1"},
-    {8, 1, "GoToDarkGaia", "Dark Gaia", nullptr, false},
-    {8, 2, "GoToEggManLandBoss", "Egg Dragoon", nullptr, false},
+    {8, 1, "GoToEggManLandBoss", "Egg Dragoon", nullptr, false},
+    {8, 2, "GoToDarkGaia", "Dark Gaia", nullptr, false},
 }};
 
 inline constexpr const Stage* FindStage(std::string_view sequence)

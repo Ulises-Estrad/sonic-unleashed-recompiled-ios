@@ -8,6 +8,8 @@ namespace TitanFlight
 {
 inline constexpr float Cruise = .176f, Boost = .569f;
 inline constexpr unsigned Recenter = 32;
+// From the first actionable stun tick through the last Triangle input.
+inline constexpr int OpeningTicks = 10 * 60;
 inline float speed(float boost)
 {
     return std::lerp(Cruise, Boost, boost);

@@ -9,7 +9,7 @@ static_assert(Fight::PunchFrames==Rig::PunchFrames && Fight::KickStart==Rig::Kic
 
 static TitanMix::Bank sounds;
 static vector<short> vulcanChime;
-static int replyAt=-1, impactAt=0, hurtAt=0;
+static int replyAt=-1, impactAt=0, hurtAt=0, vulcanHurtAt=0;
 static void effort(Audio &a,const char *key,float gain)
 {
     const auto cue=TitanMix::selectCue(a.snd,key,Config::VoiceLanguage.Value==EVoiceLanguage::Japanese);
@@ -36,7 +36,7 @@ static void start(Battle &b, Audio &audio)
     fight=Fight{};
     DragoonRoute::clearTicks=-1;
     replyAt=-1;
-    impactAt=hurtAt=0;
+    impactAt=hurtAt=vulcanHurtAt=0;
     // Titan's ring loss cue lasts three seconds. Keep its first transient
     // with a short taper for the rapid Vulcan, prepared once off the mixer.
     if (vulcanChime.empty() && audio.snd.contains("rings"))
@@ -111,12 +111,14 @@ static void sound(Battle &b, Audio &a)
     }
     if (fight.hitTime==9)
     {
-        // Leave space for the long tail of the original impact recording.
-        if (!fight.blockedHit || fight.barrel==0) play(a,"explosionnaparm",.16f);
-        if (fight.blockedHit) a.play("impactS",.21f);
-        else
+        // Use the same short impact for the first bullet and the guard.
+        // The machine's metal damage cue belongs to Eggman. Keep the
+        // longer blast and Sonic effort from stacking on rapid recaptures.
+        a.play("impactS",fight.blockedHit ? .21f : .31f);
+        if (fight.barrel==0) play(a,"explosionnaparm",.14f);
+        if (!fight.blockedHit && fight.tick>=vulcanHurtAt)
         {
-            play(a,"damage_s1",.30f);
+            vulcanHurtAt=fight.tick+42;
             effort(a,b.voiceCount[2]++%2 ? "hurt2" : "hurt1",.48f);
         }
     }
@@ -242,7 +244,7 @@ static void advance(Battle &b,Audio &audio,Dragoon::Input input,int releaseAt)
     if (!fight.age && fight.launched()) scene.lastHull=scene.launchHull(fight);
     if (breakSound && fight.cue!=Cue::Explosion) play(audio,"explosionnaparm",.17f);
     if (fight.chimeTick==fight.tick)
-        audio.trigger(vulcanChime,fight.blockedHit ? .24f : .34f,0,false);
+        audio.trigger(vulcanChime,.23f,0,false);
     if (fight.phase==Phase::Launch && fight.age==0)
         DragoonRoute::clearTicks=fight.tick-Fight::IntroTicks;
     if (fight.phase==Phase::Down)

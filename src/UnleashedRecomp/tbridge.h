@@ -2,6 +2,7 @@
 #include <cpu/guest_stack_var.h>
 #include <patches/phoenix_route.h>
 #include <patches/dragoon_route.h>
+#include <patches/arcade_music.h>
 #include "gpu/titan_flight.h"
 #include <os/logger.h>
 #include <array>
@@ -157,7 +158,8 @@ static bool CheckTitan()
     }
     // Keep the shield scene hidden until the results wipe finishes. The first
     // loading frame still contains its gauge and the departing stage camera.
-    if (state == TitanPhase::Idle && !App::s_isLoading && titanResults.load())
+    if (state == TitanPhase::Idle && titanResults.load() &&
+        (!App::s_isLoading || !ArcadeMusic::superGaia.load()))
         titanResults = false;
     if (state != TitanPhase::Fighting && state != TitanPhase::Pending)
         return false;
@@ -201,7 +203,7 @@ extern "C" bool PracticeTitan(unsigned owner)
 {
     static bool practice = std::getenv("ARCADE_TITAN_PRACTICE") != nullptr;
     if (PhoenixRoute::selected || DragoonRoute::selected)
-        return titanPhase == TitanPhase::Idle && !App::s_isLoading;
+        return titanPhase == TitanPhase::Idle && !titanResults.load();
     if (!practice || titanPhase != TitanPhase::Idle)
         return false;
     if (owner != practiceOwner)

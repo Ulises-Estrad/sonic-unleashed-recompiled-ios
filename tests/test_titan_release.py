@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from inject_userdata_into_ipa import standard_zip_offsets
 from package_titan import entries, check_boss_code
+from build_boss_previews import install_tile
 from split_file import split_file
 
 
@@ -40,9 +41,31 @@ class TitanRelease(unittest.TestCase):
         expected = [(i, stage["label"]) for c in base["countries"] for i, stage in enumerate(c["stages"])]
         self.assertIn(("2", "7", "GoToChinaBoss", "Dark Gaia Phoenix"), rows)
         self.assertEqual([(int(i), name) for _, i, seq, name in rows[:-2] if seq != "GoToChinaBoss"], expected)
-        self.assertEqual(rows[-2:], [("8", "1", "GoToDarkGaia", "Dark Gaia"),
-                                     ("8", "2", "GoToEggManLandBoss", "Egg Dragoon")])
+        self.assertEqual(rows[-2:], [("8", "1", "GoToEggManLandBoss", "Egg Dragoon"),
+                                     ("8", "2", "GoToDarkGaia", "Dark Gaia")])
         self.assertEqual(len({row[2] for row in rows}), 55)
+
+    def test_boss_previews_only_replace_mod_atlas(self):
+        base = entries(dragoon=True)
+        full = entries(dragoon=True, previews=True)
+        self.assertEqual(set(full) - set(base), {"SoloGaia/PhoenixLoading.dds", "SoloGaia/DragoonLoading.dds"})
+        self.assertEqual({k for k in base if base[k] != full[k]},
+                         {"mods/DayStageArcade/+WorldMap.ar.00", "mods/DayStageArcade/+WorldMap.arl"})
+
+    def test_preserve_day_atlas(self):
+        atlas = bytearray(128 + 256 * 128 * 8)
+        atlas[:4], atlas[84:88] = b"DDS ", b"DXT1"
+        atlas[12:20] = bytes.fromhex("0002000000040000")
+        result = install_tile(atlas, b"\xff" * (68 * 34 * 8))
+        self.assertEqual(result[:128], atlas[:128])
+        for row in range(128):
+            start = 128 + row * 2048
+            expected = bytearray(2048)
+            if 68 <= row < 102:
+                expected[1088:1632] = b"\xff" * 544
+            self.assertEqual(result[start:start + 2048], expected)
+        with self.assertRaises(ValueError):
+            install_tile(atlas, b"")
 
     def test_unchanged_game_data_and_original_sounds(self):
         files = entries()

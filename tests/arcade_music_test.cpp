@@ -90,6 +90,16 @@ int main()
     }
     ObserveBossArchive("#BossFinalDarkGaia.ar.XX");
     assert(!soloGaia.load() && !superGaia.load());
+    for (auto sequence : {PhoenixRoute::sequence, DragoonRoute::sequence})
+    {
+        BeginStage(FindStage(sequence));
+        ObserveBossArchive("#BossFinalDarkGaia.arl");
+        ObserveBossArchive("WorldMap.arl");
+        assert(superGaia && (PhoenixRoute::selected || DragoonRoute::selected));
+        ObserveBossArchive("#WorldMap.arl");
+        assert(!superGaia && !soloGaia && !PhoenixRoute::selected && !DragoonRoute::selected);
+        assert(!PhoenixRoute::awaitingScene);
+    }
     ObserveBossArchive("#BossFinalDarkGaia.arl");
     assert(soloGaia.load() && superGaia.load());
     BeginStage(nullptr);

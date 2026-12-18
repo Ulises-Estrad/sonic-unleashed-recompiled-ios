@@ -1384,6 +1384,11 @@ static float emitterRadius(const Battle &b, float projection)
 }
 bool Bind(unsigned count, const uint8_t *vertices, unsigned stride, unsigned verticesInBatch)
 {
+    // The guest also uses projected 28-byte immediate quads for text,
+    // loading images and menu prompts. Scene particles are drawn into the
+    // offscreen stage target. Never consume the final UI pass as particles.
+    if (vertices && g_renderTarget == g_backBuffer)
+        return false;
     const bool phoenix = PhoenixArcade::visible() && PhoenixArcade::ready && !PhoenixArcade::renderError;
     auto get = [](int j) { return std::bit_cast<float>(ByteSwap32(g_vertexShaderConstants[j])); };
     auto perspective = [&] {
@@ -2220,7 +2225,7 @@ bool StepBattle(bool start, unsigned (*poll)(float *, float *, float *, float *)
     unsigned buttons = poll(&x, &y, &rx, &ry);
     taps |= buttons & ~old;
     old = buttons;
-    bool suspended = menu || (buttons & 128);
+    bool suspended = menu || (buttons & 128) || (Egg::active && App::s_isLoading);
     if (!suspended && retryRequested.exchange(false))
     {
         b.requestRetry();

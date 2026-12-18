@@ -19,8 +19,14 @@ static int reach(Fight &f, Phase phase, bool evade=false)
     assert(false);
     return 0;
 }
-// Run the actual projectiles for all four combinations. Use regular
-// boosts against the gun and again after the beam has fired.
+// Reverse across each cylinder, then release boost during the windup.
+static Input strafe(const Fight &f)
+{
+    const int lane=f.round ? f.age/28 : (f.age+2)/25;
+    const bool left=bool(lane&1);
+    return {16,0,left ? -1.f : 1.f};
+}
+// Run actual projectile collision for all four damage/dodge combinations.
 static void sequence(Fight &f, bool bullets, bool ice)
 {
     reach(f,Phase::Cannons);
@@ -28,7 +34,7 @@ static void sequence(Fight &f, bool bullets, bool ice)
     while (f.phase==Phase::Cannons)
     {
         Input in{};
-        if (!bullets) in={16,0,f.leftSwipe() ? -1.f : 1.f};
+        if (!bullets) in=strafe(f);
         f.step(in);
     }
     assert(f.phase==Phase::IceCharge && f.bulletCaught==bullets);
@@ -39,13 +45,13 @@ static void sequence(Fight &f, bool bullets, bool ice)
     while (f.phase==Phase::IceFlight)
         f.step(ice ? Input{} : Input{16,0,f.leftSwipe() ? 1.f : -1.f});
     assert(f.frozen()==ice && f.iceCaught==ice && f.bulletCaught==bullets);
-    assert(f.phase==(bullets || ice ? Phase::IceReset : Phase::Drill));
+    assert(f.phase==(ice ? Phase::IceReset : Phase::Drill));
     for (auto &shot:f.shots) assert(!shot.life);
-    if (!ice && !bullets) return;
+    if (!ice) return;
 
     Point start=f.player;
     int health=f.health;
-    int delay=ice ? Fight::Shatter+Fight::BreakTicks : Fight::MissTicks;
+    int delay=Fight::Shatter+Fight::BreakTicks;
     for (int i=1;i<=delay;++i)
     {
         f.step({24,8,1,1,1,1});
@@ -261,56 +267,111 @@ static void iceTracking()
     const Point source=f.beam[0];
     for (int i=0;i<5;++i) f.step({16,0,1});
     assert(f.phase==Phase::IceFlight && f.beamCount==6);
-    assert(length(f.shots[0].velocity-initial)>.01f);
+    assert(f.iceCommitted && f.boost);
     assert(length(f.beam[0]-source)<.0001f);
     for (int i=1;i<f.beamCount;++i)
         assert(std::abs(length(f.beam[i]-f.beam[i-1])-Fight::IceSpeed)<.001f);
-    assert(reach(f,Phase::IceReset,true)<12);
-    assert(!f.frozen() && f.bulletCaught);
+    assert(reach(f,Phase::Drill,true)<12);
+    assert(!f.frozen() && f.bulletCaught && f.boost && f.canFly());
+    assert(f.cue==Cue::Miss && f.iceFlightTicks>0 && !f.stun);
+    parry(f,5);
+    assert(f.open() && f.bulletCaught && f.malfunction);
 }
 
-// Ordinary sideways flight is inside the gun's lead. Test a late boost
-// and a sustained boost along the boundary in both directions.
 static void evasion()
 {
     for (int round=0;round<Fight::Rounds;++round)
         for (float side:{-1.f,1.f})
+        {
+            Fight start;
+            start.round=round;
+            reach(start,Phase::Cannons);
             for (bool boost:{false,true})
-                for (bool late:{false,true})
+            {
+                Fight f=start;
+                int bends=0, commits=0;
+                const Input hold{boost ? 16u : 0u,0,side};
+                while (f.phase==Phase::Cannons)
                 {
-                    Fight f;
-                    f.round=round;
-                    reach(f,Phase::Cannons);
-                    const Input strafe{boost ? 16u : 0u,0,side};
-                    while (f.phase==Phase::Cannons)
+                    auto before=f.shots;
+                    f.step(hold);
+                    for (size_t i=0;i<f.shots.size();++i)
                     {
-                        auto before=f.shots;
-                        f.step(late && f.age<Fight::FirstFire-14 ? Input{} : strafe);
-                        for (size_t i=0;i<f.shots.size();++i)
-                        {
-                            const auto &shot=f.shots[i];
-                            if (!shot.life) continue;
-                            assert(std::abs(length(shot.velocity)-f.bulletSpeed())<.00001f);
-                            if (shot.born<f.tick) assert(length(shot.velocity-before[i].velocity)==0);
-                        }
+                        const auto &shot=f.shots[i];
+                        if (!shot.life) continue;
+                        assert(std::abs(length(shot.velocity)-f.bulletSpeed())<.00001f);
+                        if (shot.born==f.tick) continue;
+                        const float turn=length(shot.velocity-before[i].velocity);
+                        if (!before[i].guiding) assert(!turn);
+                        if (turn>.2f) ++bends;
+                        if (before[i].guiding && !shot.guiding) ++commits;
                     }
-                    assert(f.bulletCaught!=boost);
-                    while (f.phase==Phase::IceCharge) f.step(late ? Input{} : strafe);
-                    while (f.phase==Phase::IceFlight) f.step(strafe);
-                    assert(f.iceCaught!=boost);
-                    assert((f.phase==Phase::Drill)==boost);
                 }
+                assert(f.bulletCaught && bends>f.shotCount() && commits>f.shotCount()/2);
+                assert(boost ? (f.lostRings>=4 && f.lostRings<f.shotCount()/2) :
+                               f.lostRings==f.shotCount());
+                while (f.phase==Phase::IceCharge || f.phase==Phase::IceFlight) f.step(hold);
+                assert(f.frozen() && !f.iceCommitted);
+            }
+            Fight moving=start;
+            while (moving.phase==Phase::Cannons) moving.step(strafe(moving));
+            assert(!moving.bulletCaught && moving.health==100);
+            // At the wall, holding or pressing too early is tracked into
+            // the freeze. A real late boost keeps Sonic moving into Drill.
+            for (int trigger : {-90,-22,-8,-6,-3,0,2,4,8})
+            {
+                Fight f=moving;
+                f.player={0,Fight::Altitude,Fight::ArenaRadius};
+                f.velocity={};
+                f.boss={0,Fight::Altitude+3,-6};
+                f.enter(Phase::IceCharge);
+                float change=0;
+                while (f.phase==Phase::IceCharge || f.phase==Phase::IceFlight)
+                {
+                    int t=f.phase==Phase::IceFlight ? f.age : f.age-Fight::ChargeTicks;
+                    Point v=f.shots[0].velocity;
+                    f.step(t>=trigger ? Input{16,16,side} : Input{});
+                    if (t>=0 && f.phase==Phase::IceFlight)
+                        change+=length(v-f.shots[0].velocity);
+                }
+                bool escaped=trigger>=-6 && trigger<=4;
+                assert(f.frozen()!=escaped && f.iceCaught!=escaped);
+                if (escaped)
+                {
+                    assert(f.phase==Phase::Drill && f.cue==Cue::Miss);
+                    assert(f.canFly() && f.boost && length(f.velocity)>.45f);
+                }
+                else
+                {
+                    assert(f.cue==Cue::Freeze && f.phase==Phase::IceReset);
+                    if (trigger==-90) assert(change>.01f && !f.iceCommitted);
+                }
+            }
+        }
     // Aiming stays fixed while different outlets diverge radially.
     for (int n=0;n<Fight::Barrels;++n)
     {
         Fight f;
-        f.sight={0,0,36};
-        f.barrel=n;
+        f.player=f.sight={0,Fight::Altitude,Fight::ArenaRadius};
         const float angle=n*1.04719755f;
         const Point radial{.31f*std::cos(angle),.31f*std::sin(angle),0};
-        f.launch(false,Outlet(radial,{}));
+        const Point hub{0,Fight::Altitude,-11};
+        f.startBarrage();
+        f.barrel=f.fired=n;
+        f.launch(false,Outlet(hub+radial,hub));
         const auto &shot=f.shots[0];
-        assert(length(shot.source-radial)==0 && dot(shot.velocity,radial)>0);
+        assert(length(shot.source-(hub+radial))==0 && dot(shot.velocity,radial)>0);
+        float spread=0;
+        for (int j=0;j<24 && !f.blocking;++j)
+        {
+            ++f.tick;
+            f.projectiles(f.player);
+            spread=std::max(spread,dot(shot.position-hub,unit(radial)));
+        }
+        // Every outlet clears the barrel radially before its round bends
+        // back in. A stationary target still takes one hit per round.
+        assert(spread>2.f && dot(shot.velocity,radial)<0);
+        assert(f.lostRings==1 && f.blocking && !shot.life);
     }
 }
 
@@ -371,6 +432,36 @@ static void flightControls()
     assert(!f.manual && !f.orbit);
 }
 
+static void recoveryControls()
+{
+    for (auto phase : {Phase::Recovering,Phase::Knockback})
+    {
+        Fight f;
+        f.round=1;
+        f.enter(phase);
+        const int follow=phase==Phase::Knockback ? Fight::KickStart-Fight::RightHit : 0;
+        const int start=phase==Phase::Knockback ? Fight::Recover : Fight::RestartBlend;
+        Point previous=f.player;
+        while (f.phase==phase)
+        {
+            const int t=f.age+1;
+            Input input{16,0,(t/30)%2 ? -1.f : 1.f,0,.55f,0};
+            f.step(input);
+            if (t<follow)
+            {
+                assert(f.cinematic() && !f.canFly() && !length(f.player-previous));
+                continue;
+            }
+            assert(f.canFly() && f.boost && f.manual && !f.stun && !f.cinematic());
+            if (t==start || t==start+60 || t==start+120 || t==start+180)
+                assert(length(f.player-previous)>.01f);
+            assert(!f.vulnerable() && f.bossPoints()==2*Fight::RoundHP);
+            previous=f.player;
+        }
+        assert(f.phase==Phase::Cannons && f.manual && f.boost);
+    }
+}
+
 static void wideShot()
 {
     for (int round=0;round<Fight::Rounds;++round)
@@ -416,7 +507,7 @@ static void wideShot()
             f.round=round;
             f.health=ice ? 12 : 24;
             f.startBarrage();
-            while (f.phase==Phase::Cannons) f.step({16,0,f.leftSwipe() ? -1.f : 1.f});
+            while (f.phase==Phase::Cannons) f.step(strafe(f));
             reach(f,Phase::IceFlight);
             while (f.phase==Phase::IceFlight)
                 f.step(ice ? Input{} : Input{16,0,f.leftSwipe() ? 1.f : -1.f});
@@ -576,7 +667,8 @@ static void guardedArmour()
         f.enter(Phase::Storm);
         assert(f.open());
         Fight idle=f;
-        for (int t=1;t<Fight::IdleLimit;t++)
+        static_assert(Fight::StalledTicks==600);
+        for (int t=1;t<Fight::StalledTicks;t++)
         {
             idle.step({2,2});
             assert(idle.open());
@@ -591,14 +683,28 @@ static void guardedArmour()
             assert(!idle.queued && !idle.combos && !idle.vulnerable() && idle.bossHealth()==hp);
         }
         assert(idle.phase==Phase::Cannons && frames==Fight::StartMotion+1);
+        // Wait longer than the old idle deadline before beginning the
+        // complete sequence. The granted finisher may run beyond the window.
+        Fight delayed=f;
+        for (int i=0;i<270;++i) delayed.step({});
+        assert(delayed.open() && !delayed.combos);
+        combos(delayed);
+        assert(delayed.round==round+1 && delayed.tick-f.tick>Fight::StalledTicks);
         Fight late=f;
-        while (late.age<Fight::IdleLimit-15) late.step({});
+        while (late.age<Fight::StalledTicks-15) late.step({});
         late.step({1,1});
-        for (int j=0;j<25;j++) late.step({});
-        assert(late.open() && late.lastContact>Fight::IdleLimit-15);
-        assert(late.bossPoints()==f.bossPoints()-Fight::StrikeDamage);
-        while (late.open()) late.step({});
+        for (int j=0;j<12;j++) late.step({});
+        assert(late.open() && late.bossPoints()==f.bossPoints()-Fight::StrikeDamage);
+        late.step({});
+        assert(late.open());
+        late.step({});
         assert(late.phase==Phase::Recovering && late.bossHealth()==hp);
+        assert(late.tick-f.tick==Fight::StalledTicks);
+        Fight last=f;
+        last.combos=3;
+        last.age=Fight::StalledTicks-2;
+        last.step({4,4});
+        assert(last.phase==Phase::Storm && last.malfunction);
         // Even a completed set loses permission on the timeout tick.
         f.combos=3;
         f.age=Fight::StalledTicks-1;
@@ -620,10 +726,11 @@ static void boostBreak()
             for (int j=0;j<40;j++) f.step({});
             const int hp=f.health, rings=f.lostRings;
             const auto start=f.player;
-            for (int j=0;j<58;j++) f.step({16,0,x});
-            assert(f.health==hp && !f.blocking && f.boost && f.bulletCaught);
-            assert(f.lostRings==rings && f.chimeTick!=f.tick);
-            assert(length(f.player-start)>12);
+            f.step({16,0,x});
+            assert(!f.blocking && f.boost && f.bulletCaught);
+            for (int j=0;j<15;j++) f.step({16,0,x});
+            assert(f.health==hp && f.lostRings==rings && f.chimeTick!=f.tick);
+            assert(length(f.player-start)>6);
             for (int j=0;j<50 && !f.blocking;j++) f.step({});
             assert(f.blocking && !f.boost && f.health==hp-2);
             assert(f.lostRings==rings+1 && f.chimeTick==f.tick);
@@ -631,7 +738,7 @@ static void boostBreak()
             assert(f.bulletCaught && f.phase==Phase::IceCharge);
             reach(f,Phase::IceFlight);
             while (f.phase==Phase::IceFlight) f.step({16,0,1});
-            assert(f.phase==Phase::IceReset && !f.vulnerable());
+            assert(f.phase==Phase::Drill && !f.vulnerable());
         }
 }
 static void earlyTriangle()
@@ -755,6 +862,7 @@ int main()
     wideShot();
     opening();
     flightControls();
+    recoveryControls();
     barrage();
     iceTracking();
     evasion();
@@ -789,8 +897,8 @@ int main()
             Fight f;
             f.round=round;
             sequence(f,bullets,ice);
-            // Every failed combination permits a fresh, winnable sequence.
-            if (bullets || ice) sequence(f,false,false);
+            // Only the actual ice hit requires another volley.
+            if (ice) sequence(f,false,false);
             assert(f.phase==Phase::Drill && f.leftSwipe()==(round==1));
             for (int early=0;early<=Fight::ParryTicks;++early)
             {

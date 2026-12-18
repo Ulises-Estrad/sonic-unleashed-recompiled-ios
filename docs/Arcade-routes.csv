@@ -29,6 +29,7 @@ Chun-nan,Act 4,PlayChinaActionSub01,Chun-nan
 Chun-nan,Act 5,PlayChinaActionSub02,Chun-nan
 Chun-nan,Act 1 (Hard),PlayChinaActionSub05,Chun-nan
 Chun-nan,Act 2 (Hard),PlayChinaActionSub06,Chun-nan
+Chun-nan,Dark Gaia Phoenix,GoToChinaBoss,Chun-nan
 Adabat,Act 1,GoToBeachAction,Adabat
 Adabat,Act 2,PlayBeachActionSub02,Adabat
 Adabat,Act 3,PlayBeachActionSub04,Adabat
@@ -51,4 +52,5 @@ Empire City,Act 2,PlayNYActionSub01,Empire City
 Empire City,Act 3,PlayNYActionSub02,Empire City
 Empire City,Act 1 (Hard),PlayNYActionSub03,Empire City
 Eggmanland,Act 1,GoToEggManLandAction,Eggmanland
+Eggmanland,Egg Dragoon,GoToEggManLandBoss,Eggmanland
 Eggmanland,Dark Gaia,GoToDarkGaia,Eggmanland

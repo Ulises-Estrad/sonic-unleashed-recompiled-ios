@@ -100,7 +100,7 @@ static bool waitForFrame(std::chrono::steady_clock::time_point deadline)
 #endif
 static bool visible()
 {
-    if (App::s_isLoading || !PhoenixRoute::selected)
+    if (!PhoenixRoute::selected || (App::s_isLoading && !TitanOnResults()))
         holdResults = false;
     return active || holdResults;
 }
@@ -167,7 +167,7 @@ static bool step(bool start, unsigned (*poll)(float *, float *, float *, float *
     pad.held = poll(&pad.x, &pad.y, &pad.yaw, &pad.pitch);
     // The first visible scene starts at key zero. Loading time and the
     // initial device-local transfer must never advance the animation.
-    bool pause = menu || leaving || (pad.held & Phoenix::Blur) || !ready || PhoenixRoute::awaitingScene;
+    bool pause = menu || leaving || App::s_isLoading || (pad.held & Phoenix::Blur) || !ready || PhoenixRoute::awaitingScene;
     auto now = Clock::now();
     double dt = std::chrono::duration<double>(now - r.last).count();
     r.last = now;

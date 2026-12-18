@@ -406,7 +406,7 @@ struct Fight
     static constexpr int IgniteTime = 84;
     static constexpr int Land = 54, RetryFade = Land + 34, RetryTime = RetryFade + 32;
     static constexpr int ParryTicks = 15, ComboEnd = 90;
-    static constexpr int BurnoutTicks = 10 * 60, BodyDamage = 12;
+    static constexpr int BurnoutTicks = TitanFlight::OpeningTicks, BodyDamage = 12;
     static constexpr float Entry = .68f;
     static constexpr int PassStart = 18, PassTicks = 9, Passes = 6, Climb = PassStart + PassTicks * Passes;
     static constexpr int Apex = Climb + 26, Strike = Apex + 12, Slam = Strike + 8;

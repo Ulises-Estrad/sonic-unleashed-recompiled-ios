@@ -430,7 +430,6 @@ struct Scene
         {
             r.layer("bazooka_shot",.21f+age/36.f,1-ease((age-63)/10));
             if (age>61) r.layer("bazooka_e",(age-61)/60.f,ease((age-61)/9)*(1-ease((age-101)/12)));
-            if (!f.iceCaught) r.layer("wait_l",hoverTime,ease(age/Fight::MissTicks),true);
             bob=ease(age/18);
         }
         const int swing=f.swipeAge();

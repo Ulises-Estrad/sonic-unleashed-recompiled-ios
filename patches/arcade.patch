@@ -2485,7 +2485,7 @@ index 61ac40d..05f350b 100644
 +#endif
  }
 diff --git a/UnleashedRecomp/patches/aspect_ratio_patches.cpp b/UnleashedRecomp/patches/aspect_ratio_patches.cpp
-index 02f49ee..1cd758a 100644
+index 02f49ee..379e356 100644
 --- a/UnleashedRecomp/patches/aspect_ratio_patches.cpp
 +++ b/UnleashedRecomp/patches/aspect_ratio_patches.cpp
 @@ -5,6 +5,11 @@
@@ -2500,7 +2500,7 @@ index 02f49ee..1cd758a 100644
  
  #include "aspect_ratio_patches.h"
  #include "camera_patches.h"
-@@ -78,16 +83,133 @@ namespace Chao::CSD
+@@ -78,16 +83,141 @@ namespace Chao::CSD
  
  static Mutex g_pathMutex;
  static std::map<const void*, XXH64_hash_t> g_paths;
@@ -2508,6 +2508,7 @@ index 02f49ee..1cd758a 100644
 +#include "arcade_music.h"
 +extern bool TitanLiveActive();
 +static std::set<XXH64_hash_t> g_dayGaugePaths, g_gaiaScorePaths, g_gaiaTotalPaths, g_gaiaNewRecords;
++static std::set<XXH64_hash_t> g_titanRecordArrows;
 +extern bool TitanOnResults();
 +extern bool TitanMenuActive();
 +extern bool TitanFinishing();
@@ -2570,7 +2571,14 @@ index 02f49ee..1cd758a 100644
 +            g_gaiaTotalPaths.insert(HashStr(value));
 +    }
 +    if (value.starts_with("ui_result/newRecode/") || value.starts_with("ui_result_ex/newRecode/"))
++    {
 +        g_gaiaNewRecords.insert(HashStr(value));
++        // These are three separate chevrons, not part of the localized
++        // record text. Their original path sweeps through the time digits.
++        if (value.ends_with("/newR_brilliance1") || value.ends_with("/newR_brilliance2") ||
++            value.ends_with("/newR_brilliance3"))
++            g_titanRecordArrows.insert(HashStr(value));
++    }
 +    if (value.starts_with("ui_boss_name/"))
 +        g_phoenixHostLogo.insert(HashStr(value));
 +    if(value.starts_with("ui_playscreen_su/su_sonic_gauge"))
@@ -2634,7 +2642,7 @@ index 02f49ee..1cd758a 100644
  }
  
  static void TraverseCast(Chao::CSD::Scene* scene, uint32_t castNodeIndex, Chao::CSD::CastNode* castNode, uint32_t castIndex, const std::string& parentPath)
-@@ -257,7 +379,7 @@ PPC_FUNC_IMPL(__imp__sub_8258B558);
+@@ -257,7 +387,7 @@ PPC_FUNC_IMPL(__imp__sub_8258B558);
  PPC_FUNC(sub_8258B558)
  {
      auto r3 = ctx.r3;
@@ -2643,7 +2651,7 @@ index 02f49ee..1cd758a 100644
  
      uint32_t worldMapSimpleInfo = PPC_LOAD_U32(r3.u32 + 0x70);
      if (worldMapSimpleInfo != NULL)
-@@ -355,6 +477,9 @@ enum
+@@ -355,6 +485,9 @@ enum
      CONTROL_TUTORIAL = 1 << 22,
  
      LOADING_ARROW = 1 << 23,
@@ -2653,7 +2661,7 @@ index 02f49ee..1cd758a 100644
  };
  
  struct CsdModifier
-@@ -801,6 +926,43 @@ static std::optional<CsdModifier> FindModifier(uint32_t data)
+@@ -801,6 +934,47 @@ static std::optional<CsdModifier> FindModifier(uint32_t data)
              return {};
  
          path = findResult->second;
@@ -2665,7 +2673,11 @@ index 02f49ee..1cd758a 100644
 +        if (DragoonRoute::selected && g_dragoonHostTitle.contains(path)) return CsdModifier{ SKIP };
 +        if (TitanOnResults() && DragoonRoute::selected && g_dragoonUnusedRows.contains(path))
 +            return CsdModifier{ SKIP };
-+        if (TitanOnResults() && g_gaiaNewRecords.contains(path)) return CsdModifier{ GAIA_RECORD };
++        if (TitanOnResults() && g_gaiaNewRecords.contains(path))
++        {
++            if (g_titanRecordArrows.contains(path)) return CsdModifier{ SKIP };
++            return CsdModifier{ GAIA_RECORD };
++        }
 +        if (ArcadeMusic::superGaia.load(std::memory_order_relaxed) && ArcadeMusic::soloGaia.load() &&
 +            g_dayGaugePaths.contains(path)) return CsdModifier{ SKIP };
 +        if (((ArcadeMusic::soloGaia.load() || TitanLiveActive()) && g_gaiaScorePaths.contains(path)) ||
@@ -2697,7 +2709,7 @@ index 02f49ee..1cd758a 100644
      }
  
      auto findResult = g_modifiers.find(path);
-@@ -931,6 +1093,9 @@ static void Draw(PPCContext& ctx, uint8_t* base, PPCFunc* original, uint32_t str
+@@ -931,6 +1105,9 @@ static void Draw(PPCContext& ctx, uint8_t* base, PPCFunc* original, uint32_t str
          modifier = g_sceneModifier.value();
      }
  
@@ -2707,7 +2719,7 @@ index 02f49ee..1cd758a 100644
      if ((modifier.flags & SKIP) != 0)
      {
          return;
-@@ -972,6 +1137,8 @@ static void Draw(PPCContext& ctx, uint8_t* base, PPCFunc* original, uint32_t str
+@@ -972,6 +1149,8 @@ static void Draw(PPCContext& ctx, uint8_t* base, PPCFunc* original, uint32_t str
          {
              return reinterpret_cast<be<float>*>(stack + index * stride);
          };
@@ -2716,7 +2728,7 @@ index 02f49ee..1cd758a 100644
  
      // Subtract half a pixel from loading arrows to prevent transparent pixels surrounding them from leaking into the texture filtering.
      if (Video::s_viewportHeight > 720 && (modifier.flags & LOADING_ARROW) != 0 && stride == 0x14)
-@@ -1134,6 +1301,19 @@ static void Draw(PPCContext& ctx, uint8_t* base, PPCFunc* original, uint32_t str
+@@ -1134,6 +1313,19 @@ static void Draw(PPCContext& ctx, uint8_t* base, PPCFunc* original, uint32_t str
          BlackBar::g_loadingBlackBarMax = ImVec2{ position[0], position[1] };
      }
  
@@ -2737,18 +2749,20 @@ index 02f49ee..1cd758a 100644
      {
          float width = *getPosition(2) - *getPosition(0);
 diff --git a/UnleashedRecomp/patches/audio_patches.cpp b/UnleashedRecomp/patches/audio_patches.cpp
-index 749d1c6..71a7c25 100644
+index 749d1c6..cac1f1b 100644
 --- a/UnleashedRecomp/patches/audio_patches.cpp
 +++ b/UnleashedRecomp/patches/audio_patches.cpp
-@@ -3,6 +3,7 @@
+@@ -3,6 +3,9 @@
  #include <os/media.h>
  #include <os/version.h>
  #include <patches/audio_patches.h>
 +#include <gpu/titan_mix.h>
++#include <patches/arcade_music.h>
++#include <app.h>
  #include <api/SWA.h>
  
  int AudioPatches::m_isAttenuationSupported = -1;
-@@ -60,7 +61,13 @@ void AudioPatches::Update(float deltaTime)
+@@ -60,7 +63,20 @@ void AudioPatches::Update(float deltaTime)
          *pMusicVolume = Config::MusicVolume;
      }
  
@@ -2758,8 +2772,15 @@ index 749d1c6..71a7c25 100644
 +    extern bool TitanLiveActive();
 +    extern bool TitanMenuActive();
 +    static TitanMix::StageEffects stage;
++    // The host starts the shield's entrance cues during the loading wipe,
++    // before the boss director has even entered its first update. Silence
++    // that effects bus here. The two music banks and menu clicks are separate.
++    const bool entering = (PhoenixRoute::selected || DragoonRoute::selected) &&
++        ArcadeMusic::superGaia && App::s_isLoading;
++    if (entering)
++        stage = {0.f, 0.f};
 +    *pEffectsVolume = float(Config::EffectsVolume) *
-+        stage.update(deltaTime, TitanLiveActive(), TitanMenuActive());
++        stage.update(deltaTime, entering || TitanLiveActive(), TitanMenuActive());
  }
  
  // Stub volume setter.

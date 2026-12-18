@@ -19,7 +19,7 @@ FOLDERS = {"game", "update", "dlc", "patched", "save", "mods", "ArcadeMusic", "S
 OPTIONS = {"ModsDB.ini", "cpkredir.ini", "ArcadeCountryNames.dds"}
 
 
-def entries(path=MANIFEST, *, dragoon=False):
+def entries(path=MANIFEST, *, dragoon=False, previews=False):
     result = {}
     lines = path.read_text(encoding="utf-8").splitlines()
     if dragoon:
@@ -40,13 +40,28 @@ def entries(path=MANIFEST, *, dragoon=False):
         for asset in ("Scene.bin", "Audio.bin", "bgm_boss_last2.csb"):
             if "SoloGaia/Dragoon/" + asset not in result:
                 raise ValueError(f"Missing Dragoon asset {asset}")
+    if previews:
+        # Only the mod's two World Map files change. Keep the original
+        # archives, other preview tiles and standard release profile intact.
+        names = {"mods/DayStageArcade/+WorldMap.ar.00", "mods/DayStageArcade/+WorldMap.arl",
+                 "SoloGaia/PhoenixLoading.dds", "SoloGaia/DragoonLoading.dds"}
+        for line in path.with_name("previews.sha256").read_text(encoding="ascii").splitlines():
+            digest, name = line.split("  ", 1)
+            if name not in names or len(digest) != 64 or len(bytes.fromhex(digest)) != 32:
+                raise ValueError(f"Invalid boss preview entry: {name}")
+            result[name] = digest
+            names.remove(name)
+        if names:
+            raise ValueError("Incomplete boss preview manifest")
     return result
 
 
 def check(source, destination=None, *, dragoon_pack=None):
     # The stage can be staged independently from the unmodified release.
     extra = dragoon_pack if dragoon_pack is not None else source
-    content = entries(dragoon=dragoon_pack is not None or (source / "SoloGaia/Dragoon").exists())
+    previews = any((source / "SoloGaia" / f"{boss}Loading.dds").exists() for boss in ("Phoenix", "Dragoon"))
+    content = entries(dragoon=dragoon_pack is not None or (source / "SoloGaia/Dragoon").exists(),
+                      previews=previews)
     for name, expected in content.items():
         root = extra if name.startswith("SoloGaia/Dragoon/") else source
         path = root / name

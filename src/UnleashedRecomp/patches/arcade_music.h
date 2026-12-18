@@ -96,6 +96,17 @@ inline void ObserveBossArchive(std::string_view name)
     const bool shield = name == "BossFinalDarkGaia";
     const bool run = name == "BossDarkGaia1_1Run" || name == "BossDarkGaia1_2Run" ||
                      name == "BossDarkGaia1_3Run" || name == "BossDarkGaia1_1Air";
+    // The outgoing document stays visible during the first part of the
+    // arrow wipe. Its replacement opens the map placement archive under
+    // the closed PDA, before the map's first perspective pass.
+    if (stage && name == "WorldMap")
+    {
+        PhoenixRoute::selected = PhoenixRoute::awaitingScene = false;
+        DragoonRoute::selected = false;
+        superGaia = soloGaia = false;
+        chosenBank = CrossWorldsBank::None;
+        return;
+    }
     if (run)
     {
         PhoenixRoute::selected = PhoenixRoute::awaitingScene = false;
@@ -165,6 +176,15 @@ inline constexpr bool MatchesCue(CrossWorldsBank bank, std::string_view cue)
 inline std::filesystem::path AlternateBank(
     const std::filesystem::path& original, const auto& gameData)
 {
+    if ((PhoenixRoute::selected || DragoonRoute::selected) &&
+        original.filename() == "mat_loadinfo_bg_lb.dds" && original.parent_path().filename() == "Loading")
+    {
+        const auto preview = gameData() / "SoloGaia" /
+            (PhoenixRoute::selected ? "PhoenixLoading.dds" : "DragoonLoading.dds");
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(preview, ec))
+            return preview;
+    }
     const auto bank = chosenBank.load(std::memory_order_relaxed);
     if (DragoonRoute::selected && original.filename() == "bgm_boss_last2.csb" &&
         original.parent_path().filename() == "Sound")

@@ -59,6 +59,7 @@ struct Bolt
     int lockTicks = 4;
     Point arc{}, intercept{};
     bool locked = false;
+    int hookTicks = 0;
 };
 // A shot starts at the animated outlet and spreads along its radial offset
 // from the central guide. The simulation can also run with a single point.
@@ -511,6 +512,8 @@ struct Fight
     {
         const Point muzzle=outlet.tip;
         Point axis=unit(sight-outlet.center);
+        Point hook{};
+        int hookTicks=0;
         if (!ice)
         {
             // Fan out from the actual six animated sockets, with different
@@ -525,7 +528,21 @@ struct Fight
             }
             const float spread=.40f+.15f*((5*fired+round)%7);
             const float clearance=curve((length(player-muzzle)-4.f)/17.f);
-            axis=unit(axis+unit(tangent)*(spread*clearance));
+            const float range=length(player-muzzle);
+            if (fired%3==1 && !blocking && range>12.f)
+            {
+                // Two outlets per turn send long hooks around the rest of
+                // the fan. Use the short path against a stationary guard
+                // so delayed hooks don't stack up as Sonic boosts out.
+                const Point right=side(axis);
+                const float sign=dot(tangent,right)<0 ? -1.f : 1.f;
+                const float lift=std::clamp(unit(tangent).y*.52f,-.15f,.5f);
+                const Point out=unit(right*sign+Point{0,lift,0});
+                hookTicks=std::clamp(int(1.4f*range/bulletSpeed()+.5f),6,17);
+                hook=out*std::min(range*2.f,84.f);
+                axis=unit(axis+out*(2.6f*clearance)+unit(tangent)*.6f);
+            }
+            else axis=unit(axis+unit(tangent)*(spread*clearance));
         }
         for (auto &shot : shots)
         {
@@ -550,6 +567,7 @@ struct Fight
                 const float sign=((fired+cycle+round)&1) ? -1.f : 1.f;
                 shot.arc=(right*sign+Point{0,((pattern+cycle)%3-1)*.82f,0})*
                     std::min(8.f,length(player-muzzle)*.19f);
+                if (hookTicks) { shot.arc=hook; shot.hookTicks=hookTicks; }
                 shot.guiding=true;
                 ++fired;
             }
@@ -601,13 +619,19 @@ struct Fight
                 }
                 // A stationary or slowly recoiling target needs no long
                 // lead. Keep these rounds on the near part of the arc.
-                shot.locked=fast && remaining<=shot.lockTicks;
+                shot.locked=fast && remaining<=shot.lockTicks &&
+                    (!shot.hookTicks || tick-shot.born>=shot.hookTicks/2);
             }
-            target=shot.intercept+shot.arc*curve((remaining-4.f)/7.f);
+            // Ease the outer lane back toward a real intercept. Closing
+            // early (a head-on boost) also shortens the hook.
+            float bank=curve((remaining-4.f)/7.f);
+            if (shot.hookTicks)
+                bank=curve((remaining-4.f)/3.f)*curve(1.f-(tick-shot.born)/float(shot.hookTicks));
+            target=shot.intercept+shot.arc*bank;
             target.y=std::clamp(target.y,Floor,Ceiling);
         }
         const float edge=std::hypot(target.x,target.z);
-        if (edge>ArenaRadius) { target.x*=ArenaRadius/edge; target.z*=ArenaRadius/edge; }
+        if (!shot.hookTicks && edge>ArenaRadius) { target.x*=ArenaRadius/edge; target.z*=ArenaRadius/edge; }
 
         // The terminal segment is ballistic. Once a round commits it can
         // neither follow a dodge nor turn around on the far side of Sonic.

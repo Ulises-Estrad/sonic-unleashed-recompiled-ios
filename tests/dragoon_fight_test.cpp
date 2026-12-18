@@ -309,6 +309,37 @@ static void iceTracking()
 
 static void vulcanTracking()
 {
+    // At equal range the two outer lanes must visibly clear the short
+    // spread, approach from opposite sides and still make real contact.
+    float left=0, right=0, inner=0;
+    for (int i=0;i<Fight::Barrels;++i)
+    {
+        Fight f;
+        f.startBarrage();
+        const Point hub{0,Fight::Altitude,-11};
+        const float angle=i*1.04719755f;
+        const Point muzzle=hub+Point{.31f*std::cos(angle),.31f*std::sin(angle),0};
+        f.player=f.sight={0,Fight::Altitude,22};
+        f.fired=f.barrel=i;
+        f.launch(false,Outlet(muzzle,hub));
+        auto &bolt=f.shots[0];
+        assert((bolt.hookTicks>0)==(i==1 || i==4));
+        while (bolt.life)
+        {
+            ++f.tick;
+            f.projectiles(f.player);
+            if (bolt.hookTicks)
+            {
+                left=std::min(left,bolt.position.x);
+                right=std::max(right,bolt.position.x);
+                assert(std::abs(length(bolt.velocity)-f.bulletSpeed())<.00001f);
+            }
+            else inner=std::max(inner,std::abs(bolt.position.x));
+        }
+        assert(f.lostRings==1);
+    }
+    assert(-left>16.f && right>16.f && std::min(-left,right)>2.f*inner);
+
     for (int round=0;round<Fight::Rounds;++round)
     {
         // Different reversal rates and initial directions must not cancel

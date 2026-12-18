@@ -57,7 +57,7 @@ struct Bolt
     float lead = 0;
     bool guiding = false;
     int lockTicks = 4;
-    Point arc{}, intercept{};
+    Point arc{}, intercept{}, spread{};
     bool locked = false;
     int hookTicks = 0;
     bool cutTurn = false;
@@ -154,8 +154,10 @@ struct Fight
     int orbit=0;
     bool manual=false;
     Point travel{}, trackedMotion{};
-    static constexpr int SampleStride = 6;
-    std::array<Point,4*SampleStride> flightPath{};
+    Point flightCenter{}, heading{}, relativeHeading{}, targetVelocity{};
+    float focus = 0;
+    static constexpr int SampleStride = 4;
+    std::array<Point,3*SampleStride> flightPath{};
     Point recoil{}, shotContact{}, retreatVelocity{}, sight{};
     // Four ticks between shots in later rounds. Keep a full half-second
     // of impacts, including overlapping explosions on the guard.
@@ -315,6 +317,9 @@ struct Fight
         fired = barrel = guard = hitTime = beamCount = 0;
         bulletCaught = iceCaught = blocking = blockedHit = false;
         retreatVelocity = recoil = trackedMotion = {};
+        flightCenter=player;
+        heading=relativeHeading=targetVelocity={};
+        focus=0;
         enter(Phase::Cannons);
     }
     void damage(int amount)
@@ -565,10 +570,14 @@ struct Fight
                 constexpr float leads[]={1.f,.12f,-.89f,1.f,.35f,-.35f};
                 constexpr int locks[]={7,9,6,9,7,8};
                 shot.lead=leads[pattern];
-                shot.cutTurn=pattern==0;
+                shot.cutTurn=pattern%3==0;
                 shot.lockTicks=locks[pattern]+(cycle+barrel+round)%3;
                 const Point right=side(sight-muzzle);
                 const float sign=((fired+cycle+round)&1) ? -1.f : 1.f;
+                // The ring of sockets covers a cone across and above
+                // the flight line before it narrows onto a steady path.
+                const float angle=(fired+.5f)*1.04719755f+cycle*.71f;
+                shot.spread=right*std::cos(angle)+Point{0,std::sin(angle),0};
                 shot.arc=(right*sign+Point{0,((pattern+cycle)%3-1)*.82f,0})*
                     std::min(8.f,length(player-muzzle)*.19f);
                 if (hookTicks) { shot.arc=hook; shot.hookTicks=hookTicks; }
@@ -592,23 +601,24 @@ struct Fight
         enter(hit ? Phase::IceReset : Phase::Drill);
         cue=hit ? Cue::Freeze : Cue::Miss;
     }
-    // Fit a circle to the last four chords of actual flight. A change in
-    // speed, plane or direction breaks the fit. No controller input is read.
+    // Measure the bend locally in world space. Keep vertical motion and
+    // modest changes of speed. A sudden reversal breaks the prediction.
     Point leadTurn(Point from, Point fallback, float remaining) const
     {
         if (age<int(flightPath.size())) return fallback;
         auto past=[&](int i) { return flightPath[(age-i*SampleStride)%flightPath.size()]; };
-        const Point a=player-past(1), b=past(1)-past(2);
-        const Point c=past(2)-past(3), d=past(3)-past(4);
-        const float square=dot(b,b);
-        if (square<1.f) return fallback;
-        // Consecutive chords of a uniform turn obey a+c = 2 cos(angle) b.
-        // Reject near-straight and nearly folded chords before dividing.
-        const float cosine=dot(a+c,b)/(2.f*square);
-        if (cosine<-.95f || cosine>.99f) return fallback;
-        const Point err=a+c-b*(2.f*cosine), prior=b+d-c*(2.f*cosine);
-        if (dot(err,err)+dot(prior,prior)>.0144f*square) return fallback;
-        const Point next=a*(2.f*cosine)-b;
+        const Point a=player-past(1), b=past(1)-past(2), c=past(2)-past(3);
+        const float square=dot(a,a);
+        if (square<.16f || dot(b,b)<.16f) return fallback;
+        // Normalize the previous chord to the current speed. A steady
+        // bend satisfies a + c = 2 cos(angle) b in any flight plane.
+        const Point prior=b*std::sqrt(square/dot(b,b));
+        const float cosine=dot(a,prior)/square;
+        if (cosine<-.2f || cosine>.997f) return fallback;
+        const Point error=a+c-prior*(2.f*cosine);
+        if (dot(error,error)>.065f*square) return fallback;
+
+        const Point next=a*(2.f*cosine)-prior;
         const float angle=std::acos(cosine);
         const Point radial=(next-a)*(.5f/(cosine-1.f));
         const Point tangent=(next+a)*(.5f/std::sin(angle));
@@ -616,10 +626,10 @@ struct Fight
             const float theta=angle*(t/SampleStride);
             return player+radial*(std::cos(theta)-1.f)+tangent*std::sin(theta);
         };
-        // Correct the arrival time for the curved path once, at lock.
         const float flight=length(at(remaining)-from)/bulletSpeed()-1.f;
         return at(std::clamp(flight,0.f,12.f));
     }
+
     void steer(Bolt &shot,Point movement)
     {
         if (!health || (!shot.ice && !shot.guiding)) return;
@@ -638,16 +648,20 @@ struct Fight
             if (!shot.locked)
             {
                 const bool fast=!blocking && dot(movement,movement)>Cruise*Cruise*1.1f;
-                const Point drift=fast ? trackedMotion*shot.lead : movement;
+                const float tracking=shot.cutTurn ? focus : 0.f;
+                const Point drift=fast ? lerp(trackedMotion*shot.lead,targetVelocity,tracking) : movement;
                 const float closing=speed-dot(drift,unit(player-shot.position));
                 const float flight=std::max(0.f,distance/std::max(speed*.5f,closing)-1.f);
                 shot.intercept=player+drift*flight;
-                // Commit one round per cylinder to the projected bend.
-                // A turn after this point can still leave the line of fire.
-                shot.locked=fast && remaining<=shot.lockTicks &&
+                // The two lead rounds follow through the bank. They still
+                // commit to a world position and can miss after a late dodge.
+                const float lock=std::lerp(float(shot.lockTicks),5.f,tracking);
+                shot.locked=fast && remaining<=lock &&
                     (!shot.hookTicks || tick-shot.born>=shot.hookTicks/2);
-                if (shot.cutTurn && shot.locked)
-                    shot.intercept=leadTurn(shot.position,shot.intercept,remaining);
+                if (fast && tracking>0.f)
+                    shot.intercept=lerp(shot.intercept,leadTurn(shot.position,shot.intercept,remaining),tracking);
+                if (fast)
+                    shot.intercept=shot.intercept+shot.spread*((1-focus)*5.8f);
                 shot.intercept.y=std::clamp(shot.intercept.y,Floor,Ceiling);
                 const float radius=std::hypot(shot.intercept.x,shot.intercept.z);
                 if (radius>ArenaRadius)
@@ -679,18 +693,38 @@ struct Fight
             shot.velocity=unit(lerp(unit(shot.velocity),unit(offset),turn))*speed;
         if (!shot.ice && remaining<=4) shot.guiding=false;
     }
+    void trackFlight(Point previous)
+    {
+        const Point movement=player-previous;
+        // Phoenix's feather lead filters all three components of actual
+        // motion. Use the horizontal footprint only to judge relocation.
+        targetVelocity=lerp(targetVelocity,movement,.25f);
+        flightCenter=lerp(flightCenter,player,1.f/72.f);
+        const float distance=std::hypot(player.x-flightCenter.x,player.z-flightCenter.z);
+        const float local=1-curve((distance-6.8f)/5.f);
+
+        // A held strafe curves in world space as the camera orbits. Test
+        // consistency both in the arena and relative to the boss.
+        const Point dir=movement*(1.f/std::max(Cruise,length(movement)));
+        const Point facing=unit({boss.x-previous.x,0,boss.z-previous.z});
+        const Point relative{dot(side(facing),dir),dir.y,dot(facing,dir)};
+        heading=lerp(heading,dir,.115f);
+        relativeHeading=lerp(relativeHeading,relative,.115f);
+        const float aligned=std::max(length(heading),length(relativeHeading));
+        const float straight=curve((aligned-.85f)/.085f);
+        // Lose precision quickly and reacquire it gradually. These numbers
+        // affect aim only. Contact still uses the swept path of each bolt.
+        const float aim=blocking ? 0.f : std::max(local,straight);
+        focus=std::lerp(focus,aim,aim>focus ? .055f : .32f);
+
+        // Return shots cover both directions along a repeated line.
+        if (age>0) flightPath[(age-1)%flightPath.size()]=previous;
+        if (dot(trackedMotion,movement)<0) trackedMotion=trackedMotion*-1.f;
+        trackedMotion=lerp(trackedMotion,movement,.085f);
+    }
     void projectiles(Point previous,float lava=-10.f)
     {
-        if (phase==Phase::Cannons)
-        {
-            // Estimate a line of travel from the positions the gun can see.
-            // A reversal swaps the two ends of that line. Banking onto a
-            // different heading takes time for the cannon to follow.
-            const Point movement=player-previous;
-            if (age>0) flightPath[(age-1)%flightPath.size()]=previous;
-            if (dot(trackedMotion,movement)<0) trackedMotion=trackedMotion*-1.f;
-            trackedMotion=lerp(trackedMotion,movement,.085f);
-        }
+        if (phase==Phase::Cannons) trackFlight(previous);
         for (auto &shot : shots)
         {
             if (!shot.life || shot.born==tick) continue;

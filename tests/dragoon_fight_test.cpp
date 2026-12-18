@@ -26,14 +26,13 @@ static Input strafe(const Fight &f)
     const bool left=bool(lane&1);
     return {16,0,left ? -1.f : 1.f};
 }
-// Bank in both axes with an inclined camera. Recenter before the ice
-// charge so the dodge and parry tests start in the normal flight view.
+// Cross the arena and change course between salvos. Recenter before ice.
 static Input weave(const Fight &f, int pitch, float period, float heading)
 {
-    // Let the boss finish backing away before tilting the camera.
-    const int bank=f.age-(Fight::FirstFire-48);
+    const int bank=f.age-(Fight::FirstFire-76);
     if (bank<0) return {};
-    const float a=heading+bank*6.28318531f/period+.42f*std::sin(.12f*bank);
+    const float beat=bank*6.28318531f/period;
+    const float a=heading+.15f*beat+.95f*std::sin(beat)+.50f*std::cos(.52f*beat);
     const unsigned center=f.age==f.lastFire()+20 ? TitanFlight::Recenter : 0;
     return {16,center,std::cos(a),std::sin(a),0,bank<pitch ? 1.f : 0.f};
 }
@@ -42,13 +41,18 @@ static void evadeBarrage(Fight &f)
     // A wall or a previous knockback can obstruct a bank. Try distinct
     // paths from the same opening and require a clean run on real inputs.
     for (float heading : {0.f,1.57079633f,3.14159265f,-1.57079633f})
-        for (int pitch : {24,32,18})
-            for (float period : {28.f,32.f,36.f,24.f})
+        for (int pitch : {0,2,8,14})
+            for (float period : {28.f,32.f,36.f,24.f,22.f,25.f,35.f,39.f})
             {
                 Fight run=f;
+                const Point start=run.player;
+                float travel=0;
                 while (run.phase==Phase::Cannons && !run.bulletCaught)
+                {
                     run.step(weave(run,pitch,period,heading));
-                if (!run.bulletCaught && run.phase==Phase::IceCharge)
+                    travel=std::max(travel,std::hypot(run.player.x-start.x,run.player.z-start.z));
+                }
+                if (travel>=18.f && !run.bulletCaught && run.phase==Phase::IceCharge)
                 {
                     assert(run.health==f.health && run.lostRings==f.lostRings);
                     f=run;
@@ -394,29 +398,58 @@ static void steadyTurns()
     turn.player.y+=1;
     assert(length(turn.leadTurn(origin,{},6))==0);
 
-    // Holding boost and turning the stick at a fixed rate used to slip
-    // through entire waves, especially after pitching the camera once.
+    // Include the old clean route, which varied stick speed while still
+    // circling over the same ground. Pitch both ways to the vertical limit.
     for (int round=0;round<Fight::Rounds;++round)
-        for (int period : {24,30,36,45,60,75})
+        for (int period : {24,30,36,45,60,75,90,120})
             for (float direction : {-1.f,1.f})
-                for (bool tilted : {false,true})
+                for (int pitch : {0,24,46,-46})
+                for (bool vary : {false,true})
                 {
                     Fight f;
                     f.round=round;
                     f.startBarrage();
                     while (f.phase==Phase::Cannons)
                     {
-                        const int t=f.age-(tilted ? Fight::FirstFire-48 : 0);
+                        const int t=f.age-(pitch ? Fight::FirstFire-48 : 0);
                         Input input{};
                         if (t>=0)
                         {
-                            const float angle=direction*t*6.28318531f/period;
-                            input={16,0,std::cos(angle),std::sin(angle),0,tilted && t<24 ? 1.f : 0.f};
+                            const float swing=vary ? .42f*std::sin(.12f*t) : 0.f;
+                            const float angle=direction*(t*6.28318531f/period+swing);
+                            const float tilt=t<std::abs(pitch) ? std::copysign(1.f,float(pitch)) : 0.f;
+                            input={16,0,std::cos(angle),std::sin(angle),0,tilt};
                         }
                         f.step(input);
                     }
                     assert(f.lostRings>0 && f.health>0 && f.fired==f.shotCount());
+                    if (std::abs(pitch)==46 && period<=60) assert(f.lostRings>=5);
                 }
+}
+static void arenaMovement()
+{
+    // An unchanging stick can still trace a curve in world space when
+    // the camera follows Eggman. Check diagonal and lateral holds too.
+    for (int round=0;round<Fight::Rounds;++round)
+        for (int i=0;i<24;++i)
+        {
+            Fight f;
+            f.round=round;
+            f.startBarrage();
+            const float angle=i*6.28318531f/24;
+            while (f.phase==Phase::Cannons)
+                f.step({16,0,std::cos(angle),std::sin(angle)});
+            assert(f.lostRings>=8 && f.health<90);
+        }
+
+    // A fresh barrage must not inherit the last flight or its aim.
+    Fight f;
+    f.startBarrage();
+    while (f.age<100) f.step({16,0,1});
+    assert(f.focus>.9f);
+    f.startBarrage();
+    assert(!f.focus && !length(f.flightCenter-f.player));
+    assert(!length(f.heading) && !length(f.relativeHeading) && !length(f.targetVelocity));
 }
 static void evasion()
 {
@@ -1000,6 +1033,7 @@ int main()
     interruptedStrings();
     boostBreak();
     steadyTurns();
+    arenaMovement();
     guardedArmour();
     vulcanDamage();
     swipeRecovery();

@@ -1,8 +1,9 @@
 """Build the optional preview pack from local, HUD-free game captures.
 
 Compile boss_preview.cpp using the engine thirdparty/stb directory as an
-include path. Supply the clean mod, extracted WorldMap DDS files, and the
-two video files. This tool writes a separate directory for local staging.
+include path. Supply the clean mod, both captures and the extracted DDS
+files (WorldMap atlases and Loading/mat_loadinfo_bg_lb.dds) in --textures.
+This tool writes a separate directory for local staging.
 """
 
 import argparse
@@ -34,6 +35,25 @@ def install_tile(atlas: bytes, tile: bytes) -> bytes:
     return bytes(data)
 
 
+def cover_gaia_edges(texture: bytes) -> bytes:
+    """Extend the original 916px LCD treatment through both 4px margins."""
+    if (len(texture) != 128 + 231 * 130 * 8 or texture[:4] != b"DDS " or
+            texture[84:88] != b"DXT1" or struct.unpack_from("<II", texture, 12) != (520, 924)):
+        raise ValueError("Expected the decompressed 924x520 BC1 Dark Gaia background")
+    data = bytearray(texture)
+    for row in range(130):
+        # Mirror the nearest dimmed BC1 block, including the tutorial fade.
+        # Only the four 2-bit selectors on each line need to change order.
+        for edge, neighbor in ((0, 1), (230, 229)):
+            base = 128 + row * 231 * 8
+            dst, src = base + edge * 8, base + neighbor * 8
+            data[dst:dst+4] = texture[src:src+4]
+            for k in range(4, 8):
+                v = texture[src+k]
+                data[dst+k] = (v >> 6) | ((v >> 2) & 12) | ((v << 2) & 48) | ((v & 3) << 6)
+    return bytes(data)
+
+
 def main():
     parser = argparse.ArgumentParser()
     for arg in ("windows", "textures", "encoder", "phoenix", "dragoon", "output"):
@@ -52,6 +72,9 @@ def main():
     opt.output.mkdir(parents=True, exist_ok=False)
     folder = opt.output / "SoloGaia"
     folder.mkdir()
+    gaia = opt.output / "game/Loading/mat_loadinfo_bg_lb.dds"
+    gaia.parent.mkdir(parents=True)
+    gaia.write_bytes(cover_gaia_edges((opt.textures / gaia.name).read_bytes()))
     rows = [("Phoenix", "031", opt.phoenix, opt.phoenix_start),
             ("Dragoon", "091", opt.dragoon, opt.dragoon_start)]
     with tempfile.TemporaryDirectory() as temp:

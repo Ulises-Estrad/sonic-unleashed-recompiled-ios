@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from inject_userdata_into_ipa import standard_zip_offsets
 from package_titan import entries, check_boss_code
-from build_boss_previews import install_tile
+from build_boss_previews import cover_gaia_edges, install_tile
 from split_file import split_file
 
 
@@ -45,12 +45,32 @@ class TitanRelease(unittest.TestCase):
                                      ("8", "2", "GoToDarkGaia", "Dark Gaia")])
         self.assertEqual(len({row[2] for row in rows}), 55)
 
-    def test_boss_previews_only_replace_mod_atlas(self):
+    def test_boss_previews_only_replace_mod_atlas_and_gaia_background(self):
         base = entries(dragoon=True)
         full = entries(dragoon=True, previews=True)
         self.assertEqual(set(full) - set(base), {"SoloGaia/PhoenixLoading.dds", "SoloGaia/DragoonLoading.dds"})
         self.assertEqual({k for k in base if base[k] != full[k]},
-                         {"mods/DayStageArcade/+WorldMap.ar.00", "mods/DayStageArcade/+WorldMap.arl"})
+                         {"mods/DayStageArcade/+WorldMap.ar.00", "mods/DayStageArcade/+WorldMap.arl",
+                          "game/Loading/mat_loadinfo_bg_lb.dds"})
+
+    def test_gaia_edges_preserve_interior(self):
+        data = bytearray(128 + 231 * 130 * 8)
+        data[:4], data[84:88] = b"DDS ", b"DXT1"
+        data[12:20] = bytes.fromhex("080200009c030000")
+        for y in range(130):
+            start = 128 + 231 * 8 * y
+            data[start+8:start+16] = bytes([y, 0, 1, 2, 0xe4, 1, 2, 3])
+            data[start+1832:start+1840] = bytes([3, 2, 1, y, 0x1b, 4, 8, 12])
+        fixed = cover_gaia_edges(bytes(data))
+        self.assertEqual(fixed[:128], data[:128])
+        for y in range(130):
+            start = 128 + 231 * 8 * y
+            self.assertEqual(fixed[start:start+8], bytes([y, 0, 1, 2, 0x1b, 64, 128, 192]))
+            self.assertEqual(fixed[start+8:start+1840], data[start+8:start+1840])
+            self.assertEqual(fixed[start+1840:start+1848], bytes([3, 2, 1, y, 0xe4, 16, 32, 48]))
+        self.assertEqual(cover_gaia_edges(fixed), fixed)
+        with self.assertRaises(ValueError):
+            cover_gaia_edges(fixed[:-1])
 
     def test_preserve_day_atlas(self):
         atlas = bytearray(128 + 256 * 128 * 8)

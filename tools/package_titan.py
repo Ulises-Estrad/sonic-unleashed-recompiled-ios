@@ -41,9 +41,10 @@ def entries(path=MANIFEST, *, dragoon=False, previews=False):
             if "SoloGaia/Dragoon/" + asset not in result:
                 raise ValueError(f"Missing Dragoon asset {asset}")
     if previews:
-        # Only the mod's two World Map files change. Keep the original
-        # archives, other preview tiles and standard release profile intact.
+        # The optional pack also fixes the uncovered margins of the original
+        # Dark Gaia background. Leave the base release manifest intact.
         names = {"mods/DayStageArcade/+WorldMap.ar.00", "mods/DayStageArcade/+WorldMap.arl",
+                 "game/Loading/mat_loadinfo_bg_lb.dds",
                  "SoloGaia/PhoenixLoading.dds", "SoloGaia/DragoonLoading.dds"}
         for line in path.with_name("previews.sha256").read_text(encoding="ascii").splitlines():
             digest, name = line.split("  ", 1)

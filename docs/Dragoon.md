@@ -18,7 +18,7 @@ The fight begins about 16 world units above the lava. The player can fly between
 
 **Bank through the barrage and save a fresh boost for the ice shot.** The Vulcan fires 48 rounds in the first four-second volley and 60 in each later volley. Some cut ahead of Sonic, some cross his path, and others curve behind him to catch a reversal. At range, the second and fifth shots in each six-round cycle swing much farther out before turning back toward Sonic. The cannon keeps the shorter spread at close range and while Sonic is guarding.
 
-Repeatedly boosting left and right keeps Sonic on a line the cannon can track. Vary your depth and height as you turn. Once a shot picks its intercept point it finishes its bank toward that spot, so you can slip underneath or climb away. The first hit costs 2 HP and forces a crossed-arm block. Each guarded hit costs 1 HP. Boost to break out of the guard.
+Repeatedly boosting left and right keeps Sonic on a line the cannon can track. One shot in each six-round cycle can also lead a steady circle. It uses the last 0.4 seconds of Sonic’s movement in the arena, including changes in height. Vary your turning speed or change direction to slip past it. Once a shot picks its intercept point it finishes its bank toward that spot. The first hit costs 2 HP and forces a crossed-arm block. Each guarded hit costs 1 HP. Boost to break out of the guard.
 
 The freezing shot tracks a held boost all the way to the arena boundary. Release boost and press it again in the last six ticks of the wind-up or while the shot is in flight. The shot then commits to your position at that instant. A hit freezes Sonic until the crystals shatter for 12 damage. Every clean dodge leads into the drill swipe, even if a bullet hit earlier in the volley.
 

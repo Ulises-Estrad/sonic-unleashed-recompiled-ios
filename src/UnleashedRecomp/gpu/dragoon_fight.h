@@ -60,6 +60,7 @@ struct Bolt
     Point arc{}, intercept{};
     bool locked = false;
     int hookTicks = 0;
+    bool cutTurn = false;
 };
 // A shot starts at the animated outlet and spreads along its radial offset
 // from the central guide. The simulation can also run with a single point.
@@ -153,6 +154,8 @@ struct Fight
     int orbit=0;
     bool manual=false;
     Point travel{}, trackedMotion{};
+    static constexpr int SampleStride = 6;
+    std::array<Point,4*SampleStride> flightPath{};
     Point recoil{}, shotContact{}, retreatVelocity{}, sight{};
     // Four ticks between shots in later rounds. Keep a full half-second
     // of impacts, including overlapping explosions on the guard.
@@ -562,6 +565,7 @@ struct Fight
                 constexpr float leads[]={1.f,.12f,-.89f,1.f,.35f,-.35f};
                 constexpr int locks[]={7,9,6,9,7,8};
                 shot.lead=leads[pattern];
+                shot.cutTurn=pattern==0;
                 shot.lockTicks=locks[pattern]+(cycle+barrel+round)%3;
                 const Point right=side(sight-muzzle);
                 const float sign=((fired+cycle+round)&1) ? -1.f : 1.f;
@@ -588,6 +592,34 @@ struct Fight
         enter(hit ? Phase::IceReset : Phase::Drill);
         cue=hit ? Cue::Freeze : Cue::Miss;
     }
+    // Fit a circle to the last four chords of actual flight. A change in
+    // speed, plane or direction breaks the fit. No controller input is read.
+    Point leadTurn(Point from, Point fallback, float remaining) const
+    {
+        if (age<int(flightPath.size())) return fallback;
+        auto past=[&](int i) { return flightPath[(age-i*SampleStride)%flightPath.size()]; };
+        const Point a=player-past(1), b=past(1)-past(2);
+        const Point c=past(2)-past(3), d=past(3)-past(4);
+        const float square=dot(b,b);
+        if (square<1.f) return fallback;
+        // Consecutive chords of a uniform turn obey a+c = 2 cos(angle) b.
+        // Reject near-straight and nearly folded chords before dividing.
+        const float cosine=dot(a+c,b)/(2.f*square);
+        if (cosine<-.95f || cosine>.99f) return fallback;
+        const Point err=a+c-b*(2.f*cosine), prior=b+d-c*(2.f*cosine);
+        if (dot(err,err)+dot(prior,prior)>.0144f*square) return fallback;
+        const Point next=a*(2.f*cosine)-b;
+        const float angle=std::acos(cosine);
+        const Point radial=(next-a)*(.5f/(cosine-1.f));
+        const Point tangent=(next+a)*(.5f/std::sin(angle));
+        auto at=[&](float t) {
+            const float theta=angle*(t/SampleStride);
+            return player+radial*(std::cos(theta)-1.f)+tangent*std::sin(theta);
+        };
+        // Correct the arrival time for the curved path once, at lock.
+        const float flight=length(at(remaining)-from)/bulletSpeed()-1.f;
+        return at(std::clamp(flight,0.f,12.f));
+    }
     void steer(Bolt &shot,Point movement)
     {
         if (!health || (!shot.ice && !shot.guiding)) return;
@@ -610,6 +642,12 @@ struct Fight
                 const float closing=speed-dot(drift,unit(player-shot.position));
                 const float flight=std::max(0.f,distance/std::max(speed*.5f,closing)-1.f);
                 shot.intercept=player+drift*flight;
+                // Commit one round per cylinder to the projected bend.
+                // A turn after this point can still leave the line of fire.
+                shot.locked=fast && remaining<=shot.lockTicks &&
+                    (!shot.hookTicks || tick-shot.born>=shot.hookTicks/2);
+                if (shot.cutTurn && shot.locked)
+                    shot.intercept=leadTurn(shot.position,shot.intercept,remaining);
                 shot.intercept.y=std::clamp(shot.intercept.y,Floor,Ceiling);
                 const float radius=std::hypot(shot.intercept.x,shot.intercept.z);
                 if (radius>ArenaRadius)
@@ -617,10 +655,6 @@ struct Fight
                     shot.intercept.x*=ArenaRadius/radius;
                     shot.intercept.z*=ArenaRadius/radius;
                 }
-                // A stationary or slowly recoiling target needs no long
-                // lead. Keep these rounds on the near part of the arc.
-                shot.locked=fast && remaining<=shot.lockTicks &&
-                    (!shot.hookTicks || tick-shot.born>=shot.hookTicks/2);
             }
             // Ease the outer lane back toward a real intercept. Closing
             // early (a head-on boost) also shortens the hook.
@@ -653,6 +687,7 @@ struct Fight
             // A reversal swaps the two ends of that line. Banking onto a
             // different heading takes time for the cannon to follow.
             const Point movement=player-previous;
+            if (age>0) flightPath[(age-1)%flightPath.size()]=previous;
             if (dot(trackedMotion,movement)<0) trackedMotion=trackedMotion*-1.f;
             trackedMotion=lerp(trackedMotion,movement,.085f);
         }
